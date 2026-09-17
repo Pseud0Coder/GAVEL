@@ -1,0 +1,6 @@
+{
+  "name": "GAVEL — Legal Intake Desk",
+  "description": "Conflict-screened client intake with a firm-grounded knowledge base: OpenRouter/DeepSeek conversation and extraction, LlamaParse document parsing, hybrid retrieval, and a matter desk for advocates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_LLM_API"]
+}

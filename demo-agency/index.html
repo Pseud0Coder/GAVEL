@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Legal Enquiry — Demo Agency Site</title>
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --card: #ffffff;
+    --text: #1f2430;
+    --muted: #6b7280;
+    --line: #e5e7eb;
+    --accent: #1d4ed8;
+    --accent-soft: #eef2ff;
+    --ok: #15803d;
+    --warn: #b45309;
+    --danger: #b91c1c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 0 20px; }
+  header.site {
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+  }
+  header.site .wrap {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-top: 16px; padding-bottom: 16px;
+  }
+  .firm { font-weight: 600; font-size: 17px; }
+  .firm small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); }
+  .phone { font-size: 13px; color: var(--muted); }
+
+  main { padding: 32px 0 64px; }
+  h1 { font-size: 26px; line-height: 1.25; margin-bottom: 10px; }
+  h2 { font-size: 18px; margin-bottom: 8px; }
+  p.lede { color: var(--muted); max-width: 60ch; }
+  .note { font-size: 12px; color: var(--muted); }
+
+  .channels { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-top: 26px; }
+  .channel {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 18px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .channel h3 { font-size: 15px; }
+  .channel p { font-size: 13px; color: var(--muted); flex: 1; }
+
+  button {
+    font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); padding: 9px 14px; font-size: 13px;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+
+  form.card, .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px; margin-top: 18px;
+  }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; }
+  input, select, textarea {
+    width: 100%; font: inherit; font-size: 14px; color: var(--text);
+    background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px;
+  }
+  textarea { min-height: 96px; resize: vertical; }
+  .full { grid-column: 1 / -1; }
+
+  .routes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .route { border: 1px solid var(--line); border-radius: 10px; padding: 12px; text-align: left; background: #fff; }
+  .route.active { border-color: var(--accent); background: var(--accent-soft); }
+  .route b { display: block; font-size: 13px; font-weight: 600; }
+  .route span { font-size: 12px; color: var(--muted); }
+
+  .row { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 18px; }
+  .banner { border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 14px; }
+  .banner.err { background: #fef2f2; border: 1px solid #fecaca; color: var(--danger); }
+
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 16px; }
+  .fact { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #fff; }
+  .fact small { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .fact b { font-size: 14px; font-weight: 600; }
+
+  /* thread shells */
+  .thread { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); margin-top: 14px; }
+  .thread-head { padding: 12px 16px; border-bottom: 1px solid var(--line); font-size: 13px; display: flex; justify-content: space-between; }
+  .thread-body { padding: 16px; min-height: 320px; max-height: 48vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .bubble { max-width: 78%; padding: 10px 12px; border-radius: 10px; font-size: 14px; white-space: pre-wrap; }
+  .bubble small { display: block; margin-top: 5px; font-size: 10px; opacity: .6; }
+  .composer { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .composer input { flex: 1; }
+  .counter { font-size: 11px; color: var(--muted); padding: 0 16px 10px; }
+
+  /* whatsapp skin */
+  .wa .thread-head { background: #075e54; color: #fff; border-bottom: 0; }
+  .wa .thread-body { background: #ece5dd; }
+  .wa .in { background: #fff; color: #111827; align-self: flex-start; }
+  .wa .out { background: #dcf8c6; color: #111827; align-self: flex-end; }
+
+  /* sms skin */
+  .sms .thread-head { background: #f3f4f6; }
+  .sms .thread-body { background: #fff; }
+  .sms .in { background: #f3f4f6; color: #111827; align-self: flex-start; }
+  .sms .out { background: var(--accent-soft); color: #111827; align-self: flex-end; }
+
+  /* web chat skin */
+  .web .thread-head { background: #fff; }
+  .web .thread-body { background: #fafafa; }
+  .web .in { background: #fff; border: 1px solid var(--line); align-self: flex-start; }
+  .web .out { background: var(--accent); color: #fff; align-self: flex-end; }
+
+  .closing { margin-top: 14px; border: 1px solid #bbf7d0; background: #f0fdf4; border-radius: 10px; padding: 14px; font-size: 13px; }
+  footer.site { border-top: 1px solid var(--line); background: var(--card); }
+  footer.site .wrap { padding: 18px 20px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) { .grid, .routes { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap">
+    <div class="firm" id="firmName">Kapoor &amp; Co. Advocates<small id="firmLocation">New Delhi</small></div>
+    <div class="phone">Call <b id="firmPhone">+91 98765 43210</b></div>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <!-- home -->
+    <section id="view-home">
+      <h1>Tell us about your matter.</h1>
+      <p class="lede">Send the form, chat on this page, or message us on WhatsApp or SMS. An advocate reads every enquiry.</p>
+
+      <div class="channels">
+        <div class="channel">
+          <h3>Enquiry form</h3>
+          <p>Give us the details once and choose how the firm should respond.</p>
+          <button class="primary" onclick="openForm()">Open the form</button>
+        </div>
+        <div class="channel">
+          <h3>Website chat</h3>
+          <p>Talk to the intake assistant here, right now.</p>
+          <button onclick="startChannel('web')">Start chat</button>
+        </div>
+        <div class="channel">
+          <h3>WhatsApp</h3>
+          <p>Continue on WhatsApp. The easiest way to send documents.</p>
+          <button onclick="startChannel('whatsapp')">Open WhatsApp</button>
+        </div>
+        <div class="channel">
+          <h3>Call or SMS</h3>
+          <p id="callBlurb">Prefer a person? Call the intake line, or send a text message.</p>
+          <button onclick="startChannel('sms')">Send a text</button>
+        </div>
+      </div>
+
+      <p class="note" style="margin-top:14px">
+        Calling is not available in this demo. Use the number above in a real deployment.
+      </p>
+    </section>
+
+    <!-- form -->
+    <section id="view-form" hidden>
+      <button class="link" onclick="show('view-home')">← Back</button>
+      <h1 style="margin-top:12px">Enquiry form</h1>
+      <p class="lede">Fields marked * are required. Nothing here is legal advice.</p>
+
+      <form class="card" id="intakeForm" onsubmit="return submitForm(event)">
+        <div class="grid">
+          <div><label>Full name *</label><input name="fullName" required /></div>
+          <div><label>Phone or WhatsApp</label><input name="phone" placeholder="+91 ..." /></div>
+          <div><label>Email</label><input name="email" type="email" /></div>
+          <div>
+            <label>Type of matter</label>
+            <select name="matterType" id="matterType"></select>
+          </div>
+          <div class="full"><label>What has happened? *</label><textarea name="coreIssue" required></textarea></div>
+          <div><label>Who is the dispute with?</label><input name="opposingParty" /></div>
+          <div><label>Any deadline or notice?</label><input name="urgency" /></div>
+        </div>
+
+        <div class="full" style="margin-top:16px">
+          <label>How should we reach you?</label>
+          <div class="routes" id="routes"></div>
+        </div>
+
+        <div id="formError" class="banner err" hidden></div>
+
+        <div class="row">
+          <button class="primary" type="submit" id="submitBtn">Submit enquiry</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- receipt -->
+    <section id="view-receipt" hidden>
+      <button class="link" onclick="show('view-home')">← Start another enquiry</button>
+      <h1 style="margin-top:12px">Your enquiry is with the desk.</h1>
+      <p class="lede" id="receiptSummary"></p>
+
+      <div class="facts">
+        <div class="fact"><small>Reference</small><b id="receiptRef"></b></div>
+        <div class="fact"><small>Matter read as</small><b id="receiptType"></b></div>
+        <div class="fact"><small>Urgency</small><b id="receiptUrgency"></b></div>
+      </div>
+
+      <div class="card">
+        <h2 id="receiptRouteTitle"></h2>
+        <p class="lede" id="receiptRouteBody"></p>
+        <div id="receiptFirst" hidden>
+          <p class="note" style="margin:14px 0 6px">First message already sent</p>
+          <div class="bubble in" style="max-width:100%" id="receiptFirstText"></div>
+        </div>
+        <div class="row" style="justify-content:flex-start">
+          <button class="primary" id="continueBtn" hidden onclick="openThread()">Continue the conversation</button>
+        </div>
+        <div class="closing" id="receiptClosing" hidden></div>
+      </div>
+    </section>
+
+    <!-- thread -->
+    <section id="view-thread" hidden>
+      <button class="link" onclick="backFromThread()">← Back</button>
+      <h1 style="margin-top:12px" id="threadTitle">Conversation</h1>
+
+      <div class="thread" id="threadShell">
+        <div class="thread-head">
+          <span id="threadHeadLeft">Intake desk</span>
+          <span id="threadHeadRight"></span>
+        </div>
+        <div class="thread-body" id="threadBody"></div>
+        <div id="threadDone" class="closing" style="margin:0 16px 16px" hidden></div>
+        <div id="threadComposer">
+          <div class="composer">
+            <input id="threadInput" placeholder="Type your message…" onkeydown="if(event.key==='Enter'){sendReply()}" />
+            <button class="primary" id="threadSend" onclick="sendReply()">Send</button>
+          </div>
+          <div class="counter" id="threadCounter" hidden></div>
+        </div>
+      </div>
+
+      <div id="threadError" class="banner err" hidden></div>
+      <p class="note" style="margin-top:10px">This is a demonstration channel. No message leaves this machine.</p>
+    </section>
+
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <span id="footerFirm">Demo agency website</span>
+    <span>Demonstration only · not legal advice</span>
+  </div>
+</footer>
+
+<script>
+  const ROUTES = [
+    { value: 'ai_whatsapp', title: 'Assistant messages me on WhatsApp', blurb: 'Continue with the intake assistant.' },
+    { value: 'ai_call', title: 'Assistant calls me', blurb: 'The assistant calls to take the full account.' },
+    { value: 'ai_sms', title: 'Assistant texts me', blurb: 'Short messages, an advocate picks up from there.' },
+    { value: 'lawyer_callback', title: 'A lawyer calls me directly', blurb: 'Skips the assistant; goes to the triage queue.' },
+  ];
+  let state = { session: null, analysis: null, route: 'ai_whatsapp', sending: false };
+
+  const el = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  function show(view) {
+    ['view-home', 'view-form', 'view-receipt', 'view-thread'].forEach((v) => { el(v).hidden = v !== view; });
+    window.scrollTo({ top: 0 });
+  }
+
+  async function api(path, options) {
+    const res = await fetch(path, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
+    return data;
+  }
+
+  async function loadFirm() {
+    try {
+      const config = await api('/api/config');
+      el('firmName').innerHTML = esc(config.firmName);
+      el('firmLocation').textContent = config.location || '';
+      el('firmPhone').textContent = config.emergencyPhone || '';
+      el('footerFirm').textContent = config.firmName;
+      const select = el('matterType');
+      select.innerHTML = '<option value="">Not sure yet</option>' +
+        (config.practiceAreas || []).map((a) => '<option>' + esc(a) + '</option>').join('');
+      if (config.emergencyPhone) el('callBlurb').textContent = 'Call ' + config.emergencyPhone + ', or send a text message.';
+    } catch (err) { /* defaults stay */ }
+  }
+
+  function renderRoutes() {
+    el('routes').innerHTML = ROUTES.map((r) => `
+      <button type="button" class="route ${state.route === r.value ? 'active' : ''}" onclick="pickRoute('${r.value}')">
+        <b>${r.title}</b><span>${r.blurb}</span>
+      </button>`).join('');
+  }
+  function pickRoute(value) { state.route = value; renderRoutes(); }
+
+  function openForm() { show('view-form'); }
+
+  async function submitForm(event) {
+    event.preventDefault();
+    el('formError').hidden = true;
+    const btn = el('submitBtn');
+    const form = new FormData(el('intakeForm'));
+    const payload = Object.fromEntries(form.entries());
+    payload.followUp = state.route;
+    btn.disabled = true; btn.textContent = 'Analysing…';
+    try {
+      const data = await api('/api/intake/form', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      });
+      state.session = data.session; state.analysis = data.analysis;
+      renderReceipt();
+      show('view-receipt');
+    } catch (err) {
+      el('formError').textContent = err.message; el('formError').hidden = false;
+    } finally {
+      btn.disabled = false; btn.textContent = 'Submit enquiry';
+    }
+    return false;
+  }
+
+  function renderReceipt() {
+    const { session, analysis } = state;
+    const route = ROUTES.find((r) => r.value === session.followUp) || ROUTES[3];
+    el('receiptSummary').textContent = analysis.clientSafeSummary || '';
+    el('receiptRef').textContent = session.id.toUpperCase();
+    el('receiptType').textContent = analysis.matterType || session.matterType || 'to be classified';
+    el('receiptUrgency').textContent = analysis.urgencyLevel + ' urgency';
+    el('receiptRouteTitle').textContent = route.title;
+
+    const nextSteps = {
+      ai_whatsapp: 'We have opened a WhatsApp thread. Continue there and the assistant will finish taking the file.',
+      ai_call: 'The intake assistant will call you shortly to take the full account.',
+      ai_sms: 'A text message is on its way. Reply to it to continue.',
+      lawyer_callback: session.handoff ? session.handoff.clientClosing : 'An advocate will call you directly.',
+    };
+    el('receiptRouteBody').textContent = nextSteps[session.followUp] || '';
+
+    const canContinue = session.followUp !== 'lawyer_callback' && (session.messages || []).length > 0;
+    el('receiptFirst').hidden = !canContinue;
+    el('continueBtn').hidden = !canContinue;
+    if (canContinue) el('receiptFirstText').textContent = session.messages[0].content;
+
+    const closing = el('receiptClosing');
+    if (session.handoff && !canContinue) {
+      closing.textContent = session.handoff.clientClosing;
+      closing.hidden = false;
+    } else {
+      closing.hidden = true;
+    }
+  }
+
+  function openThread() { renderThread(); show('view-thread'); }
+  function backFromThread() { state.session && state.session.analysis ? show('view-receipt') : show('view-home'); }
+
+  const SKINS = {
+    whatsapp: { cls: 'wa', head: 'WhatsApp', counter: false, label: 'Intake desk', sub: 'online' },
+    sms: { cls: 'sms', head: 'Messages', counter: true, label: 'SMS', sub: 'intake desk' },
+    web: { cls: 'web', head: 'Website chat', counter: false, label: 'Intake desk', sub: 'replying now' },
+    call: { cls: 'web', head: 'Call', counter: false, label: 'Intake desk', sub: 'call queued' },
+    form: { cls: 'web', head: 'Website chat', counter: false, label: 'Intake desk', sub: 'replying now' },
+  };
+
+  function renderThread() {
+    const session = state.session;
+    if (!session) return;
+    const channel = session.threadChannel || session.channel || 'web';
+    const skin = SKINS[channel] || SKINS.web;
+    el('threadShell').className = 'thread ' + skin.cls;
+    el('threadHeadLeft').innerHTML = esc(skin.label) + ' <span style="opacity:.65">· ' + esc(skin.sub) + '</span>';
+    el('threadHeadRight').textContent = skin.head;
+    el('threadTitle').textContent = channel === 'sms' ? 'Text message thread' : channel === 'whatsapp' ? 'WhatsApp thread' : 'Website chat';
+
+    el('threadBody').innerHTML = (session.messages || []).map((m) => {
+      const cls = m.direction === 'outbound' ? 'in' : 'out';
+      return '<div class="bubble ' + cls + '">' + esc(m.content) +
+        '<small>' + fmtTime(m.timestamp) + '</small></div>';
+    }).join('');
+    el('threadBody').scrollTop = el('threadBody').scrollHeight;
+
+    const done = Boolean(session.handoff);
+    el('threadComposer').hidden = done;
+    el('threadDone').hidden = !done;
+    if (done) el('threadDone').textContent = session.handoff.clientClosing;
+    el('threadCounter').hidden = !skin.counter;
+    if (skin.counter) el('threadCounter').textContent = (el('threadInput').value || '').length + '/240';
+  }
+
+  async function startChannel(channel) {
+    try {
+      const data = await api('/api/intake/start', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel }),
+      });
+      state.session = data.session; state.analysis = null; state.route = 'ai_whatsapp';
+      renderThread(); show('view-thread');
+    } catch (err) {
+      state.session = null;
+      alert(err.message);
+    }
+  }
+
+  async function sendReply() {
+    const session = state.session;
+    const input = el('threadInput');
+    const content = input.value.trim();
+    if (!session || !content || state.sending) return;
+    state.sending = true;
+    el('threadError').hidden = true;
+    el('threadSend').disabled = true;
+    try {
+      const data = await api('/api/intake/' + session.id + '/reply', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }),
+      });
+      state.session = data.session;
+      input.value = '';
+      renderThread();
+    } catch (err) {
+      el('threadError').textContent = err.message;
+      el('threadError').hidden = false;
+    } finally {
+      state.sending = false;
+      el('threadSend').disabled = false;
+    }
+  }
+
+  document.getElementById('threadInput').addEventListener('input', () => {
+    const session = state.session;
+    if (!session) return;
+    const channel = session.threadChannel || session.channel;
+    if (channel === 'sms') el('threadCounter').textContent = el('threadInput').value.length + '/240';
+  });
+
+  renderRoutes();
+  loadFirm();
+</script>
+</body>
+</html>
