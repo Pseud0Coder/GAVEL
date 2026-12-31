@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Legal Enquiry — Demo Agency Site</title>
+<title>Legal enquiry</title>
 <style>
   :root {
     --bg: #f6f7f9;
@@ -119,16 +119,24 @@
   footer.site { border-top: 1px solid var(--line); background: var(--card); }
   footer.site .wrap { padding: 18px 20px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 
+  .demo-bar { background: #fffbeb; border-bottom: 1px solid #fde68a; color: #92400e; font-size: 13px; padding: 9px 20px; text-align: center; }
+  .agree { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--text); margin: 12px 0 0; cursor: pointer; }
+  .agree input { width: 17px; height: 17px; margin-top: 2px; flex: none; }
+  a.button { display: inline-block; text-align: center; text-decoration: none; border-radius: 8px; border: 1px solid var(--line); color: var(--text); padding: 9px 14px; font-size: 13px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
   [hidden] { display: none !important; }
   @media (max-width: 640px) { .grid, .routes { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
 
+<div class="demo-bar" id="demoBar" hidden>This is a demo for a made-up firm. Please use invented details: anyone trying the demo can see them.</div>
+
 <header class="site">
   <div class="wrap">
-    <div class="firm" id="firmName">Kapoor &amp; Co. Advocates<small id="firmLocation">New Delhi</small></div>
-    <div class="phone">Call <b id="firmPhone">+91 98765 43210</b></div>
+    <div class="firm" id="firmName">Legal enquiry</div>
+    <div class="phone" id="phoneLine" hidden>Call <b id="firmPhone"></b></div>
   </div>
 </header>
 
@@ -138,34 +146,48 @@
     <!-- home -->
     <section id="view-home">
       <h1>Tell us about your matter.</h1>
-      <p class="lede">Send the form, chat on this page, or message us on WhatsApp or SMS. An advocate reads every enquiry.</p>
+      <p class="lede" id="homeLede">Send the form or chat on this page. An advocate reads every enquiry.</p>
 
       <div class="channels">
         <div class="channel">
           <h3>Enquiry form</h3>
-          <p>Give us the details once and choose how the firm should respond.</p>
-          <button class="primary" onclick="openForm()">Open the form</button>
+          <p>Give us the details once and an advocate will respond.</p>
+          <button class="primary" onclick="show('view-form')">Open the form</button>
         </div>
         <div class="channel">
           <h3>Website chat</h3>
-          <p>Talk to the intake assistant here, right now.</p>
-          <button onclick="startChannel('web')">Start chat</button>
+          <p>Answer a few questions here, right now.</p>
+          <button onclick="openContact('web')">Start chat</button>
         </div>
-        <div class="channel">
+        <div class="channel" id="waCard" hidden>
           <h3>WhatsApp</h3>
-          <p>Continue on WhatsApp. The easiest way to send documents.</p>
-          <button onclick="startChannel('whatsapp')">Open WhatsApp</button>
+          <p>Message the firm from your own WhatsApp.</p>
+          <a class="button" id="waLink" target="_blank" rel="noopener">Open WhatsApp</a>
+          <button id="waDemo" onclick="openContact('whatsapp')" hidden>See how it looks</button>
         </div>
-        <div class="channel">
-          <h3>Call or SMS</h3>
-          <p id="callBlurb">Prefer a person? Call the intake line, or send a text message.</p>
-          <button onclick="startChannel('sms')">Send a text</button>
+        <div class="channel" id="smsCard" hidden>
+          <h3>SMS</h3>
+          <p>A simulated text message thread.</p>
+          <button onclick="openContact('sms')">See how it looks</button>
         </div>
       </div>
+    </section>
 
-      <p class="note" style="margin-top:14px">
-        Calling is not available in this demo. Use the number above in a real deployment.
-      </p>
+    <!-- contact and consent, before any chat -->
+    <section id="view-contact" hidden>
+      <button class="link" onclick="show('view-home')">← Back</button>
+      <h1 style="margin-top:12px">Before we start</h1>
+      <p class="lede">So an advocate can reach you. Nothing here is legal advice.</p>
+      <form class="card" id="contactForm" onsubmit="return startChat(event)">
+        <div class="grid">
+          <div class="full"><label for="cName">Full name *</label><input id="cName" name="fullName" autocomplete="name" required /></div>
+          <div><label for="cPhone">Phone</label><input id="cPhone" name="phone" type="tel" autocomplete="tel" /></div>
+          <div><label for="cEmail">Email</label><input id="cEmail" name="email" type="email" autocomplete="email" /></div>
+        </div>
+        <div class="consent"></div>
+        <div id="contactError" class="banner err" role="alert" hidden></div>
+        <div class="row"><button class="primary" type="submit" id="contactBtn">Start chat</button></div>
+      </form>
     </section>
 
     <!-- form -->
@@ -176,24 +198,25 @@
 
       <form class="card" id="intakeForm" onsubmit="return submitForm(event)">
         <div class="grid">
-          <div><label>Full name *</label><input name="fullName" required /></div>
-          <div><label>Phone or WhatsApp</label><input name="phone" placeholder="+91 ..." /></div>
-          <div><label>Email</label><input name="email" type="email" /></div>
+          <div><label for="f_fullName">Full name *</label><input id="f_fullName" name="fullName" required /></div>
+          <div><label for="f_phone">Phone or WhatsApp</label><input id="f_phone" name="phone" placeholder="+91 ..." /></div>
+          <div><label for="f_email">Email</label><input id="f_email" name="email" type="email" /></div>
           <div>
-            <label>Type of matter</label>
+            <label for="matterType">Type of matter</label>
             <select name="matterType" id="matterType"></select>
           </div>
-          <div class="full"><label>What has happened? *</label><textarea name="coreIssue" required></textarea></div>
-          <div><label>Who is the dispute with?</label><input name="opposingParty" /></div>
-          <div><label>Any deadline or notice?</label><input name="urgency" /></div>
+          <div class="full"><label for="f_core">What has happened? *</label><textarea id="f_core" maxlength="4000" name="coreIssue" required></textarea></div>
+          <div><label for="f_opposingParty">Who is the dispute with?</label><input id="f_opposingParty" name="opposingParty" /></div>
+          <div><label for="f_urgency">Any deadline or notice?</label><input id="f_urgency" name="urgency" /></div>
         </div>
 
-        <div class="full" style="margin-top:16px">
+        <div class="full" style="margin-top:16px" id="routesBlock" hidden>
           <label>How should we reach you?</label>
           <div class="routes" id="routes"></div>
         </div>
 
-        <div id="formError" class="banner err" hidden></div>
+        <div class="consent"></div>
+        <div id="formError" class="banner err" role="alert" hidden></div>
 
         <div class="row">
           <button class="primary" type="submit" id="submitBtn">Submit enquiry</button>
@@ -210,7 +233,6 @@
       <div class="facts">
         <div class="fact"><small>Reference</small><b id="receiptRef"></b></div>
         <div class="fact"><small>Matter read as</small><b id="receiptType"></b></div>
-        <div class="fact"><small>Urgency</small><b id="receiptUrgency"></b></div>
       </div>
 
       <div class="card">
@@ -223,7 +245,6 @@
         <div class="row" style="justify-content:flex-start">
           <button class="primary" id="continueBtn" hidden onclick="openThread()">Continue the conversation</button>
         </div>
-        <div class="closing" id="receiptClosing" hidden></div>
       </div>
     </section>
 
@@ -241,15 +262,15 @@
         <div id="threadDone" class="closing" style="margin:0 16px 16px" hidden></div>
         <div id="threadComposer">
           <div class="composer">
-            <input id="threadInput" placeholder="Type your message…" onkeydown="if(event.key==='Enter'){sendReply()}" />
+            <input id="threadInput" aria-label="Your message" maxlength="4000" placeholder="Type your message…" onkeydown="if(event.key==='Enter'){sendReply()}" />
             <button class="primary" id="threadSend" onclick="sendReply()">Send</button>
           </div>
           <div class="counter" id="threadCounter" hidden></div>
         </div>
       </div>
 
-      <div id="threadError" class="banner err" hidden></div>
-      <p class="note" style="margin-top:10px">This is a demonstration channel. No message leaves this machine.</p>
+      <div id="threadError" class="banner err" role="alert" hidden></div>
+      <p class="note" style="margin-top:10px" id="aiNote" hidden>An AI service is helping with these questions. <button class="link" style="font-size:12px" onclick="withdrawAi()">Stop using AI</button></p>
     </section>
 
   </div>
@@ -257,8 +278,8 @@
 
 <footer class="site">
   <div class="wrap">
-    <span id="footerFirm">Demo agency website</span>
-    <span>Demonstration only · not legal advice</span>
+    <span id="footerFirm"></span>
+    <span>Not legal advice. Sending an enquiry does not make you a client.</span>
   </div>
 </footer>
 
@@ -269,14 +290,18 @@
     { value: 'ai_sms', title: 'Assistant texts me', blurb: 'Short messages, an advocate picks up from there.' },
     { value: 'lawyer_callback', title: 'A lawyer calls me directly', blurb: 'Skips the assistant; goes to the triage queue.' },
   ];
-  let state = { session: null, analysis: null, route: 'ai_whatsapp', sending: false };
+  // This page is served at /f/<firm> for a real firm and at /demo for the made-up one.
+  const SLUG = location.pathname.startsWith('/f/') ? location.pathname.split('/')[2] : 'demo';
+  const BASE = '/api/public/' + SLUG;
+  let state = { session: null, route: 'lawyer_callback', channel: 'web', fromForm: false, sending: false, demo: false };
+  const post = (path, body) => api(BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
 
   const el = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   function show(view) {
-    ['view-home', 'view-form', 'view-receipt', 'view-thread'].forEach((v) => { el(v).hidden = v !== view; });
+    ['view-home', 'view-contact', 'view-form', 'view-receipt', 'view-thread'].forEach((v) => { el(v).hidden = v !== view; });
     window.scrollTo({ top: 0 });
   }
 
@@ -289,16 +314,39 @@
 
   async function loadFirm() {
     try {
-      const config = await api('/api/config');
-      el('firmName').innerHTML = esc(config.firmName);
-      el('firmLocation').textContent = config.location || '';
-      el('firmPhone').textContent = config.emergencyPhone || '';
+      const config = await api(BASE + '/config');
+      state.demo = config.isDemo;
+      document.title = config.firmName + ': legal enquiry';
+      el('firmName').innerHTML = esc(config.firmName) + '<small>' + esc(config.location) + '</small>';
+      el('phoneLine').hidden = !config.emergencyPhone;
+      el('firmPhone').textContent = config.emergencyPhone;
       el('footerFirm').textContent = config.firmName;
-      const select = el('matterType');
-      select.innerHTML = '<option value="">Not sure yet</option>' +
+      el('demoBar').hidden = !config.isDemo;
+      el('smsCard').hidden = !config.isDemo;
+      el('routesBlock').hidden = !config.isDemo;
+      el('waCard').hidden = !config.isDemo && !config.whatsapp;
+      el('waDemo').hidden = !config.isDemo;
+      el('waLink').hidden = config.isDemo;
+      if (config.whatsapp) el('waLink').href = 'https://wa.me/' + config.whatsapp;
+      el('matterType').innerHTML = '<option value="">Not sure yet</option>' +
         (config.practiceAreas || []).map((a) => '<option>' + esc(a) + '</option>').join('');
-      if (config.emergencyPhone) el('callBlurb').textContent = 'Call ' + config.emergencyPhone + ', or send a text message.';
-    } catch (err) { /* defaults stay */ }
+      const c = config.consent;
+      document.querySelectorAll('.consent').forEach((box) => {
+        box.innerHTML = '<label class="agree"><input type="checkbox" name="consentStore" required /><span>' + esc(c.store) + ' *</span></label>' +
+          (c.aiOffered ? '<label class="agree"><input type="checkbox" name="consentAi" /><span>' + esc(c.ai) + ' (optional)</span></label>' : '') +
+          '<p class="note" style="margin-top:12px">' + esc(c.aiOffered ? c.more : c.more.replace(/^The second choice[^.]*\. /, '')) + '</p>';
+      });
+    } catch (err) {
+      el('homeLede').textContent = 'This page could not load. Please refresh it.';
+      document.querySelector('.channels').hidden = true;
+    }
+  }
+
+  function readForm(form) {
+    const data = Object.fromEntries(new FormData(form).entries());
+    data.consentStore = data.consentStore === 'on';
+    data.consentAi = data.consentAi === 'on';
+    return data;
   }
 
   function renderRoutes() {
@@ -309,21 +357,17 @@
   }
   function pickRoute(value) { state.route = value; renderRoutes(); }
 
-  function openForm() { show('view-form'); }
-
   async function submitForm(event) {
     event.preventDefault();
     el('formError').hidden = true;
     const btn = el('submitBtn');
-    const form = new FormData(el('intakeForm'));
-    const payload = Object.fromEntries(form.entries());
+    const payload = readForm(el('intakeForm'));
     payload.followUp = state.route;
-    btn.disabled = true; btn.textContent = 'Analysing…';
+    btn.disabled = true; btn.textContent = 'Sending…';
     try {
-      const data = await api('/api/intake/form', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-      });
-      state.session = data.session; state.analysis = data.analysis;
+      state.session = (await post('/intake/form', payload)).session;
+      state.fromForm = true;
+      el('intakeForm').reset();
       renderReceipt();
       show('view-receipt');
     } catch (err) {
@@ -335,19 +379,18 @@
   }
 
   function renderReceipt() {
-    const { session, analysis } = state;
+    const { session } = state;
     const route = ROUTES.find((r) => r.value === session.followUp) || ROUTES[3];
-    el('receiptSummary').textContent = analysis.clientSafeSummary || '';
-    el('receiptRef').textContent = session.id.toUpperCase();
-    el('receiptType').textContent = analysis.matterType || session.matterType || 'to be classified';
-    el('receiptUrgency').textContent = analysis.urgencyLevel + ' urgency';
+    el('receiptSummary').textContent = session.summary || '';
+    el('receiptRef').textContent = session.reference;
+    el('receiptType').textContent = session.matterType || 'to be classified';
     el('receiptRouteTitle').textContent = route.title;
 
     const nextSteps = {
       ai_whatsapp: 'We have opened a WhatsApp thread. Continue there and the assistant will finish taking the file.',
       ai_call: 'The intake assistant will call you shortly to take the full account.',
       ai_sms: 'A text message is on its way. Reply to it to continue.',
-      lawyer_callback: session.handoff ? session.handoff.clientClosing : 'An advocate will call you directly.',
+      lawyer_callback: session.closing || 'An advocate will call you directly.',
     };
     el('receiptRouteBody').textContent = nextSteps[session.followUp] || '';
 
@@ -356,17 +399,10 @@
     el('continueBtn').hidden = !canContinue;
     if (canContinue) el('receiptFirstText').textContent = session.messages[0].content;
 
-    const closing = el('receiptClosing');
-    if (session.handoff && !canContinue) {
-      closing.textContent = session.handoff.clientClosing;
-      closing.hidden = false;
-    } else {
-      closing.hidden = true;
-    }
   }
 
   function openThread() { renderThread(); show('view-thread'); }
-  function backFromThread() { state.session && state.session.analysis ? show('view-receipt') : show('view-home'); }
+  function backFromThread() { state.fromForm ? show('view-receipt') : show('view-home'); }
 
   const SKINS = {
     whatsapp: { cls: 'wa', head: 'WhatsApp', counter: false, label: 'Intake desk', sub: 'online' },
@@ -379,12 +415,12 @@
   function renderThread() {
     const session = state.session;
     if (!session) return;
-    const channel = session.threadChannel || session.channel || 'web';
+    const channel = session.threadChannel || 'web';
     const skin = SKINS[channel] || SKINS.web;
     el('threadShell').className = 'thread ' + skin.cls;
     el('threadHeadLeft').innerHTML = esc(skin.label) + ' <span style="opacity:.65">· ' + esc(skin.sub) + '</span>';
     el('threadHeadRight').textContent = skin.head;
-    el('threadTitle').textContent = channel === 'sms' ? 'Text message thread' : channel === 'whatsapp' ? 'WhatsApp thread' : 'Website chat';
+    el('threadTitle').textContent = channel === 'sms' ? 'Text messages (simulated)' : channel === 'whatsapp' ? 'WhatsApp (simulated)' : 'Website chat';
 
     el('threadBody').innerHTML = (session.messages || []).map((m) => {
       const cls = m.direction === 'outbound' ? 'in' : 'out';
@@ -393,24 +429,41 @@
     }).join('');
     el('threadBody').scrollTop = el('threadBody').scrollHeight;
 
-    const done = Boolean(session.handoff);
+    const done = Boolean(session.closing);
     el('threadComposer').hidden = done;
     el('threadDone').hidden = !done;
-    if (done) el('threadDone').textContent = session.handoff.clientClosing;
+    if (done) el('threadDone').textContent = session.closing;
+    el('aiNote').hidden = done || !session.usesAi;
     el('threadCounter').hidden = !skin.counter;
     if (skin.counter) el('threadCounter').textContent = (el('threadInput').value || '').length + '/240';
   }
 
-  async function startChannel(channel) {
+  function openContact(channel) { state.channel = channel; show('view-contact'); }
+
+  async function startChat(event) {
+    event.preventDefault();
+    el('contactError').hidden = true;
+    el('contactBtn').disabled = true;
     try {
-      const data = await api('/api/intake/start', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel }),
-      });
-      state.session = data.session; state.analysis = null; state.route = 'ai_whatsapp';
-      renderThread(); show('view-thread');
+      const payload = readForm(el('contactForm'));
+      payload.channel = state.channel;
+      state.session = (await post('/intake/start', payload)).session;
+      state.fromForm = false;
+      renderThread(); show('view-thread'); el('threadInput').focus();
     } catch (err) {
-      state.session = null;
-      alert(err.message);
+      el('contactError').textContent = err.message; el('contactError').hidden = false;
+    } finally {
+      el('contactBtn').disabled = false;
+    }
+    return false;
+  }
+
+  async function withdrawAi() {
+    try {
+      state.session = (await post('/intake/' + state.session.id + '/withdraw-ai')).session;
+      renderThread();
+    } catch (err) {
+      el('threadError').textContent = err.message; el('threadError').hidden = false;
     }
   }
 
@@ -423,10 +476,7 @@
     el('threadError').hidden = true;
     el('threadSend').disabled = true;
     try {
-      const data = await api('/api/intake/' + session.id + '/reply', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }),
-      });
-      state.session = data.session;
+      state.session = (await post('/intake/' + session.id + '/reply', { content })).session;
       input.value = '';
       renderThread();
     } catch (err) {
@@ -441,7 +491,7 @@
   document.getElementById('threadInput').addEventListener('input', () => {
     const session = state.session;
     if (!session) return;
-    const channel = session.threadChannel || session.channel;
+    const channel = session.threadChannel;
     if (channel === 'sms') el('threadCounter').textContent = el('threadInput').value.length + '/240';
   });
 

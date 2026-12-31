@@ -3,19 +3,18 @@
 An intake desk for law firms: a client-facing AI assistant that takes a matter down
 properly, screened against the firm, and grounded in the firm's own documents.
 
-Built with React + Express, **OpenRouter** (`deepseek/deepseek-v4-flash`) for conversation,
-extraction and embeddings, and **LlamaParse** for document parsing.
+Built with React, Express and SQLite. **OpenRouter** (`deepseek/deepseek-v4-flash`) and **LlamaParse** are optional.
 
-## The three surfaces
+## Pages
 
-| URL | Surface | Purpose |
-| --- | --- | --- |
-| `/` | Landing page | Sells the desk. Two doors: **Sign in** → `/desk`, **Run a client intake** → `/demo` |
-| `/desk` | Advocate desk | The working app: intake queue, matter files, conflict screen, knowledge base, firm profile |
-| `/demo` | Client-facing demo agency | A plain, standalone website that exercises all four intake channels |
+| URL | Who it is for |
+| --- | --- |
+| `/` | Landing page |
+| `/desk` | The firm. Sign-in required: enquiry queue, matter files, conflict screen, documents, account |
+| `/f/<firm>` | That firm's clients: consent, enquiry form, website chat, WhatsApp link |
+| `/demo` | The same client page for a made-up firm, only when `DEMO_MODE=true` |
 
-All three share one server and one API. The landing and demo pages are static files
-(`landing/index.html`, `demo-agency/index.html`); the desk is the Vite app.
+One server holds many firms. Each firm's files, documents, team and settings are separate.
 
 ---
 
@@ -33,16 +32,14 @@ Intake is a screening instrument, not a chatbot.
    existing clients of record and against the indexed firm documents before the file is
    accepted.
 
-## Intake channels and agents
+## Channels and agents
 
-A client can reach the desk four ways. All of them land on the same matter file.
-
-| Channel | Path | Agents |
+| Channel | Real firms | Demo firm |
 | --- | --- | --- |
-| Website form | Client completes the enquiry form and picks how the firm should respond | `caseAnalysisAgent` → `outreachAgent` **or** direct `handoffAgent` |
-| Hosted chat | Client chats on the agency site | `chatAgent` → `handoffAgent` |
-| WhatsApp | Emulated WhatsApp thread on the same agent | `chatAgent` (WhatsApp register) → `handoffAgent` |
-| SMS or call | Emulated SMS thread; voice intake is a demonstration line only | `chatAgent` (SMS register) → `handoffAgent` |
+| Website form | Yes, an advocate calls back | Yes, plus acted-out assistant follow-ups |
+| Website chat | Yes | Yes |
+| WhatsApp | Yes, once the firm connects its number | Acted out on screen |
+| SMS and calls | No | Acted out on screen |
 
 - **`caseAnalysisAgent`** reads the form, runs the conflict screen and KB retrieval, and returns matter type,
   urgency level and reason, priority (1-5), a client-safe summary and a recommended next action.
@@ -53,8 +50,17 @@ A client can reach the desk four ways. All of them land on the same matter file.
 - **`handoffAgent`** closes the intake, writes the advocate summary and the client closing message, and marks
   the file ready (or flagged as an advocate-callback request).
 
-Channel registers are enforced in `server/prompts.ts`; without an OpenRouter key the same flows run on
-deterministic simulation so every channel is demonstrable offline.
+Without AI (no key, the firm said no, or the client said no) the same steps run on fixed questions and rules on this server.
+
+## Privacy
+
+- On the website, clients tick a box before anything is kept, with a **separate, optional** choice about AI. The file records when, and which wording (`server/consent.ts`). On WhatsApp the first message is kept, and nothing goes to AI until the client replies YES.
+- Each firm picks what outside AI may see: nothing, masked text (the default), or unmasked text.
+- **Masking lowers what is shared; it does not make a story anonymous.** It catches names already on file or given in answer to a question, phones, emails, PAN, Aadhaar and account numbers. A person, place or employer mentioned in passing can get through.
+- Conversations and files reach a model only through `server/ai.ts`. Document search also sends text out, for "unmasked" firms only. OpenRouter is told to use only providers that do not collect prompts.
+- PDFs are read on this server. LlamaParse is optional and receives the whole document.
+- Documents are desk-only unless marked for clients. Desk-only ones are never used in client chats, but excerpts can go to AI in screening notes.
+- The consent wording is a draft. Have an advocate check it before real use.
 
 ## Architecture
 
@@ -72,145 +78,75 @@ deterministic simulation so every channel is demonstrable offline.
                             │                               │
                     ┌───────▼────────┐              ┌───────▼──────────────────────┐
                     │  matter store  │              │  knowledge base              │
-                    │  data/*.json   │              │  LlamaParse → chunks → BM25  │
-                    │                │              │  + embeddings (hybrid)       │
+                    │  SQLite        │              │  PDF text → chunks → BM25    │
+                    │                │              │  + embeddings (if unmasked)  │
                     └────────────────┘              └──────────────────────────────┘
 ```
 
-### Knowledge base pipeline
-
-```
-PDF upload ─► LlamaParse            ─► markdown pages ─► section-aware chunker
-             (files v1 → parse v2)                        (heading breadcrumbs,
-                                                           overlap, sentence splits)
-                                                                   │
-                          retrieval ◄── hybrid index ◄─────────────┘
-                          BM25 + cosine over voyage-4-lite embeddings,
-                          per-document cap, [KB:n] citations returned with replies
-```
-
-PDF is supported today. The pipeline is format-agnostic: new document types plug into
-`SUPPORTED_MIME` (server/routes/kb.ts) and the LlamaParse client.
-
 ## Quickstart
+
+Needs Node 22.13 or newer.
 
 ```bash
 npm install
-cp .env.example .env      # fill in the keys below
+cp .env.example .env      # every value is explained there, and all are optional
 npm run dev               # http://localhost:3000
 ```
 
-| Variable | Required | Notes |
-| --- | --- | --- |
-| `OPENROUTER_API_KEY` | yes | All four agents, plus embeddings. Get one at openrouter.ai/keys |
-| `OPENROUTER_MODEL` | no | Defaults to `deepseek/deepseek-v4-flash` (1M context, structured outputs) |
-| `OPENROUTER_EXTRACTION_MODEL` | no | Side-calls for extraction; defaults to the main model |
-| `KB_EMBEDDING_MODEL` | no | Defaults to `voyageai/voyage-4-lite`; set `off` for lexical-only retrieval |
-| `LLAMA_CLOUD_API_KEY` | for KB | LlamaParse document parsing (cloud.llamaindex.ai) |
-| `LLAMA_PARSE_TIER` | no | `cost_effective` (default) · `agentic` · `agentic_plus` |
-| `DEMO_MODE` | for public URLs | Shared-workspace guardrails, see below |
-| `DEMO_RESET_HOURS` | no | Visitor matters older than this are deleted (default 6) |
-| `RATE_LIMIT_PER_10MIN` | no | AI requests per IP (default 60) |
-| `DEMO_KB_LIMIT` | no | Documents a visitor may index before the oldest is dropped (default 5) |
-
-### Sharing the demo URL
-
-With `DEMO_MODE=true` (set in `.env` for the hosted demo):
-
-- visitor matters are deleted after `DEMO_RESET_HOURS`, so customers never read each
-  other's files (seeded matters `lead_demo_*` are kept for a populated first impression);
-- AI endpoints are rate-limited per IP, which protects the OpenRouter key;
-- the knowledge base is capped, which protects the LlamaParse credits;
-- the desk shows a `DEMO` chip so nobody mistakes it for their own workspace.
-
-Turn it off with `DEMO_MODE=false` when working locally.
-
-Without keys the app boots in **simulation mode**: the console, matter files, conflict
-screening, and parsing failure paths all work with deterministic local heuristics, so
-the product can be demonstrated before any accounts exist.
-
-### Client-facing demo (kept separate, made to be deleted)
-
-`demo-agency/index.html` is a plain, unbranded agency website that exercises all four
-intake channels. It is served at **`/demo`** from the same server and calls the same
-`/api/intake/*` endpoints. It deliberately does not follow the desk's design language,
-because it is a demo prop rather than part of the product.
+Set `SIGNUP_CODE` to open a firm at `/desk`, or `DEMO_MODE=true` to look around the made-up one.
 
 ```bash
-npm run dev            # then open http://localhost:3000/demo
-```
-
-To remove it: delete `demo-agency/` and the single `app.use('/demo', ...)` line in
-`server.ts`. Nothing else references it. The channel agents and endpoints stay, since
-they are the real capability.
-
-Production build:
-
-```bash
+npm test                  # needs no accounts; outside services are faked
+npm run lint
 npm run build && npm start
+npm run reset-password -- owner@firm.in    # for an owner who is locked out
 ```
+
+## Going live
+
+1. **Host** with a disk that survives restarts and HTTPS in front. Free plans that wipe the disk will lose every file. Set `PUBLIC_URL`, `TRUST_PROXY`, `GAVEL_DB`, `APP_SECRET` and `SIGNUP_CODE`, and run `npm run build && npm start` with `NODE_ENV=production`.
+2. **Back up** the database file daily, for example `sqlite3 gavel.db ".backup copy.db"`. It is not encrypted by Gavel, so use an encrypted disk.
+3. **OpenRouter** (optional): set `OPENROUTER_API_KEY`, and a spending limit on the key.
+4. **WhatsApp** (optional): create a Meta app with WhatsApp added. Set `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN`. Point its webhook at `https://<your address>/api/webhooks/whatsapp` and subscribe to `messages`. The firm then enters its phone number ID and permanent token under Account.
+5. **Razorpay** (optional): set the two keys and `GAVEL_PRICE_INR`. Add a webhook to `https://<your address>/api/webhooks/razorpay` for `payment_link.paid`, and put its secret in `RAZORPAY_WEBHOOK_SECRET`. Payments are per period and do not renew by themselves.
 
 ## API
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/api/status` | Mode, models, integration health, KB counts |
-| `GET/POST` | `/api/config` | Firm profile (name, practice areas, tone, fees, jurisdiction) |
-| `GET/POST` | `/api/leads` | Matter files |
-| `GET` | `/api/leads/:id/conflicts` | Conflict screen against clients + documents |
-| `POST` | `/api/leads/:id/evaluate` | Advocate screening note (KB-grounded) |
-| `POST` | `/api/chat` | Advocate-side simulator (same `chatAgent`) |
-| `POST` | `/api/intake/form` | Client form → analysis → outreach or callback |
-| `POST` | `/api/intake/start` | Open a client session on `web` / `whatsapp` / `sms` |
-| `POST` | `/api/intake/:id/reply` | Client message → channel-segregated `chatAgent` → handoff when complete |
-| `GET` | `/api/intake/:id` | Client-safe session state (no notes, no evaluation) |
-| `GET/POST` | `/api/kb/documents` | List / upload (multipart `file`, `tier`) |
-| `GET/DELETE` | `/api/kb/documents/:id` | Parse status, chunk previews / removal |
-| `POST` | `/api/kb/search` | Hybrid retrieval test (`query`, `k`) |
+| Path | Access |
+| --- | --- |
+| `/api/auth/*` | Sign in, sign up with code, change password |
+| `/api/public/<firm>/*` | Clients: page settings, form, chat, withdraw AI consent |
+| `/api/leads`, `/api/kb`, `/api/chat`, `/api/status`, `GET /api/config` | Signed-in members of that firm |
+| `/api/account/*`, `POST /api/config` | The firm's owner |
+| `/api/webhooks/whatsapp`, `/api/webhooks/razorpay` | Signed by Meta and Razorpay |
 
 ## Layout
 
 ```
-server.ts                  bootstrap: API, landing, /desk, /demo routing
-landing/index.html         marketing page (static)
-demo-agency/index.html     client-facing demo site: form, WhatsApp, SMS, web chat (removable)
-server/
-  config.ts  leads.ts      firm profile; matter store + conflict screening
-  openrouter.ts            chat / structured JSON / embeddings client
-  prompts.ts  simulate.ts  prompts and the no-key simulation fallback
-  demo.ts                  public-demo guardrails: rate limit, data reset, KB cap
-  store.ts                 JSON persistence under data/
-  agents/
-    chatAgent.ts           conversational intake, segregated by channel
-    caseAnalysisAgent.ts   form triage: urgency, priority, client-safe summary
-    outreachAgent.ts       opens the conversation on the chosen channel
-    handoffAgent.ts        closes intake, prepares the advocate summary
-  kb/llamaparse.ts         LlamaParse client (upload → job → poll → markdown)
-  kb/chunker.ts            section-aware markdown chunker
-  kb/retriever.ts          BM25 + cosine hybrid retrieval
-  kb/index.ts              KB service: ingest, status, search, citations
-  routes/                  intake, chat, leads, config, kb, status
-src/
-  components/              Rail, Pipeline, LiveCapture, MatterFile, Transcript,
-                           KnowledgeBase, FirmSettings, ui primitives
-  lib/                     api client, formatters
+server.ts            pages and start-up
+server/app.ts        the API and who may reach what
+server/auth.ts       sessions, passwords, roles
+server/db.ts         SQLite schema
+server/firms.ts      firms, settings, plan state
+server/ai.ts         the only route to a model: permission, then masking
+server/redact.ts     masking and restoring
+server/consent.ts    the wording clients agree to
+server/intake.ts     one client message, any channel
+server/whatsapp.ts   WhatsApp Cloud API
+server/billing.ts    Razorpay payment links
+server/simulate.ts   fixed questions and rules
+server/agents/ kb/ routes/
+client-intake/       the client-facing page
+src/                 the desk
+test/                API tests
 ```
 
-## Adding a firm (current deployment model)
+## Known limits
 
-Right now the deployment is single-tenant: one server, one firm profile, one knowledge
-base, configured from `/desk → Firm profile`. Multi-tenant (many firms on one deploy)
-needs a tenant id on every record and a login that resolves it, which is the next
-structural step after the demo.
-
-## Known limits (deliberate)
-
-- **No auth yet.** Every endpoint is open; do not expose beyond localhost until a
-  session layer lands.
-- **JSON-file persistence.** Fine for a pilot; swap `server/store.ts` for SQLite/Postgres
-  before firm-wide use. Uploaded PDFs are stored as parsed markdown under `data/kb/`.
-- **No streaming.** Replies arrive whole; extraction and reply run in parallel.
-- **Screening scope.** Adverse parties are checked against client names of record and
-  indexed documents — not yet an external conflict database.
+- One server process: rate limits and message ordering live in memory, and SQLite is one file.
+- No emails: new enquiries wait in the desk, and temporary passwords are passed on by the owner.
+- WhatsApp handles text only, and advocates reply from their own phone, not from the desk.
+- Conflict checks compare the other side with this firm's client names and indexed documents only.
+- Data from the earlier JSON version (`data/*.json`) is not imported or deleted.
 
 See `DESIGN.md` for the product and interface rationale.

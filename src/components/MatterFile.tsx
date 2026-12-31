@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { ConflictScreen, Lead, LeadStatus } from '../types';
 import { CHANNEL_LABELS, FOLLOW_UP_LABELS } from '../types';
-import { formatTime, matterRef, timeAgo } from '../lib/format';
+import { formatDate, formatTime, matterRef, timeAgo } from '../lib/format';
 import { LEAD_STATUS_LABEL, MonoTag, Panel, SectionLabel, Seal, Spinner, conflictTone, leadTone } from './ui';
 
 const STATUS_ORDER: LeadStatus[] = ['new', 'reviewed', 'contacted'];
@@ -156,7 +156,9 @@ export function MatterFile({
               </button>
             </div>
 
-            {screen ? (
+            {!lead.opposingParty ? (
+              <p className="text-[12.5px] leading-relaxed text-warn">Not checked: the other party has not been named yet.</p>
+            ) : screen ? (
               <>
                 <div className="flex items-center gap-2">
                   <Seal tone={conflictTone(screen.status)} pulse={screen.status !== 'clear'} />
@@ -255,6 +257,12 @@ export function MatterFile({
               {lead.followUp && (
                 <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">{FOLLOW_UP_LABELS[lead.followUp]}</p>
               )}
+              {lead.consent && (
+                <p className="mt-1.5 text-[11.5px] leading-relaxed text-muted">
+                  Agreed to storage on {formatDate(lead.consent.at)}.{' '}
+                  {lead.consent.ai ? 'Agreed to AI.' : lead.consent.aiWithdrawnAt ? 'Withdrew AI consent.' : 'No AI.'}
+                </p>
+              )}
               {lead.source && <p className="mt-2 font-mono text-[9.5px] uppercase tracking-[0.14em] text-faint">{lead.source}</p>}
             </div>
 
@@ -274,7 +282,7 @@ export function MatterFile({
                     </span>
                     <span className="font-mono text-[10px] text-faint tnum">priority {lead.analysis.priority}/5</span>
                     <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-faint">
-                      {lead.analysis.generator === 'model' ? 'model' : 'simulated'}
+                      {lead.analysis.generator === 'model' ? 'AI' : 'rules'}
                     </span>
                   </div>
                   <p className="mt-2 text-[11.5px] leading-relaxed text-muted">{lead.analysis.recommendedAction}</p>
@@ -318,6 +326,7 @@ export function MatterFile({
                       <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-faint">
                         {CHANNEL_LABELS[message.channel]} · {formatTime(message.timestamp)}
                       </span>
+                      {message.failed && <span className="text-[11px] text-danger">not delivered</span>}
                     </div>
                     <p className="mt-1.5 line-clamp-2 text-[11.5px] leading-relaxed text-muted">{message.content}</p>
                   </div>

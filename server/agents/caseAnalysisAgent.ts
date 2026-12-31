@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import type { CaseAnalysis, Lead, UrgencyLevel } from '../../src/types';
-import { getConfig } from '../config';
+import { aiFor } from '../ai';
+import type { Firm } from '../firms';
 import { screenConflicts } from '../leads';
-import { completeJson, isConfigured } from '../openrouter';
 import { buildCaseAnalysisPrompt, CASE_ANALYSIS_SCHEMA } from '../prompts';
 import { retrieveCitations } from '../kb/index';
 
@@ -18,8 +18,8 @@ function urgencyFrom(lead: Lead): { level: UrgencyLevel; reason: string } {
   return { level: 'medium', reason: 'No deadline stated; confirm at first contact.' };
 }
 
-function simulatedAnalysis(lead: Lead, conflictFlagged: boolean): CaseAnalysis {
-  const config = getConfig();
+function simulatedAnalysis(firm: Firm, lead: Lead, conflictFlagged: boolean): CaseAnalysis {
+  const config = firm.profile;
   const urgency = urgencyFrom(lead);
   const first = lead.fullName.split(' ')[0] || 'the client';
   const matter = lead.matterType || config.practiceAreas[0] || 'unclassified matter';
@@ -51,15 +51,16 @@ function simulatedAnalysis(lead: Lead, conflictFlagged: boolean): CaseAnalysis {
   };
 }
 
-export async function runCaseAnalysis(lead: Lead): Promise<CaseAnalysis> {
-  const config = getConfig();
-  const screen = await screenConflicts(lead).catch(() => ({ status: 'clear' as const, checkedAt: '', matches: [] }));
+export async function runCaseAnalysis(firm: Firm, lead: Lead): Promise<CaseAnalysis> {
+  const config = firm.profile;
+  const ai = aiFor(firm, lead);
+  const screen = await screenConflicts(firm.id, lead).catch(() => ({ status: 'clear' as const, checkedAt: '', matches: [] }));
   const query = [lead.coreIssue, lead.opposingParty, lead.matterType].filter(Boolean).join(' ').slice(0, 700);
-  const citations = await retrieveCitations(query, 3).catch(() => []);
+  const citations = await retrieveCitations(firm.id, query, 3, { semantic: Boolean(ai) }).catch(() => []);
 
-  if (isConfigured()) {
+  if (ai) {
     try {
-      const result = await completeJson<Omit<CaseAnalysis, 'generatedAt' | 'generator'>>({
+      const result = await ai.completeJson<Omit<CaseAnalysis, 'generatedAt' | 'generator'>>({
         messages: [{ role: 'user', content: buildCaseAnalysisPrompt(lead, config, citations, screen) }],
         schema: CASE_ANALYSIS_SCHEMA,
         reasoningEffort: 'high',
@@ -71,7 +72,7 @@ export async function runCaseAnalysis(lead: Lead): Promise<CaseAnalysis> {
     }
   }
 
-  return simulatedAnalysis(lead, screen.matches.some((m) => m.severity === 'flagged'));
+  return simulatedAnalysis(firm, lead, screen.matches.some((m) => m.severity === 'flagged'));
 }
 
 export function messageId(prefix: string): string {

@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { createDocument, deleteDocument, documentDetail, listDocuments, searchKnowledge } from '../kb/index';
-import { trimKnowledgeBase } from '../demo';
+import { handle } from '../auth';
+import { audit } from '../db';
+import { cleanDemo } from '../demo';
 import { defaultTier, isConfigured, PARSE_TIERS, type ParseTier } from '../kb/llamaparse';
 
 export const kbRouter = Router();
@@ -26,8 +28,8 @@ const upload = multer({
   },
 });
 
-kbRouter.get('/kb/documents', (_req, res) => {
-  res.json({ documents: listDocuments(), tiers: PARSE_TIERS, defaultTier: defaultTier(), configured: isConfigured() });
+kbRouter.get('/kb/documents', (req, res) => {
+  res.json({ documents: listDocuments(req.firm.id), tiers: PARSE_TIERS, defaultTier: defaultTier(), llamaparse: isConfigured() });
 });
 
 kbRouter.post('/kb/documents', (req, res) => {
@@ -40,41 +42,44 @@ kbRouter.post('/kb/documents', (req, res) => {
     if (!file) return res.status(400).json({ error: 'No file received' });
 
     const tier = (req.body?.tier as ParseTier) || defaultTier();
-    const allowed = PARSE_TIERS.some((t) => t.value === tier) ? tier : defaultTier();
+    const allowed = PARSE_TIERS.some((t) => t.value === tier) && (tier === 'local' || isConfigured()) ? tier : 'local';
 
-    const doc = createDocument({
+    const doc = createDocument(req.firm.id, {
       buffer: file.buffer,
       filename: file.originalname,
       sizeBytes: file.size,
       tier: allowed,
+      // Anything not marked for clients stays inside the desk.
+      audience: req.body?.audience === 'client' ? 'client' : 'internal',
     });
-    const trimmed = trimKnowledgeBase();
-    if (trimmed) console.log(`[demo] knowledge base trimmed by ${trimmed} document(s)`);
+    audit(req.firm.id, req.user.name, 'Added a document', doc.name);
+    if (req.firm.isDemo) cleanDemo(req.firm);
     res.status(202).json(doc);
   });
 });
 
 kbRouter.get('/kb/documents/:id', (req, res) => {
-  const detail = documentDetail(req.params.id);
+  const detail = documentDetail(req.firm.id, req.params.id);
   if (!detail) return res.status(404).json({ error: 'Document not found' });
   res.json(detail);
 });
 
 kbRouter.delete('/kb/documents/:id', (req, res) => {
-  const removed = deleteDocument(req.params.id);
+  const removed = deleteDocument(req.firm.id, req.params.id);
   if (!removed) return res.status(404).json({ error: 'Document not found' });
+  audit(req.firm.id, req.user.name, 'Removed a document');
   res.json({ success: true, id: req.params.id });
 });
 
-kbRouter.post('/kb/search', async (req, res) => {
+kbRouter.post('/kb/search', handle(async (req, res) => {
   const { query, k } = req.body as { query?: string; k?: number };
   if (!query || !query.trim()) return res.status(400).json({ error: 'query is required' });
   const limit = Math.min(Math.max(Number(k) || 6, 1), 20);
   try {
-    const hits = await searchKnowledge(query, limit, { threshold: 0.04 });
+    const hits = await searchKnowledge(req.firm.id, query, limit, { threshold: 0.04, semantic: true });
     res.json({ query, hits, mode: hits.some((h) => h.semantic > 0) ? 'hybrid' : 'lexical' });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Search failed';
     res.status(500).json({ error: message });
   }
-});
+}));

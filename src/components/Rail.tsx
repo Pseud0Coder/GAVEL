@@ -1,4 +1,4 @@
-import { BookOpen, Landmark, Moon, Scale, Sun } from 'lucide-react';
+import { BookOpen, Landmark, LogOut, Moon, Scale, Sun, UserCog } from 'lucide-react';
 import type { ActiveTab, PlatformStatus } from '../types';
 import { Seal } from './ui';
 
@@ -6,6 +6,7 @@ const NAV: { id: ActiveTab; label: string; icon: typeof Scale }[] = [
   { id: 'console', label: 'Intake console', icon: Scale },
   { id: 'knowledge', label: 'Firm knowledge', icon: BookOpen },
   { id: 'firm', label: 'Firm profile', icon: Landmark },
+  { id: 'account', label: 'Account', icon: UserCog },
 ];
 
 export function Rail({
@@ -14,12 +15,16 @@ export function Rail({
   dark,
   onToggleTheme,
   status,
+  isOwner,
+  onSignOut,
 }: {
   active: ActiveTab;
   onChange: (tab: ActiveTab) => void;
   dark: boolean;
   onToggleTheme: () => void;
   status: PlatformStatus | null;
+  isOwner: boolean;
+  onSignOut: () => void;
 }) {
   const live = status?.mode === 'live';
 
@@ -37,13 +42,14 @@ export function Rail({
       </button>
 
       <nav className="flex w-full flex-col items-center gap-1.5 px-3">
-        {NAV.map(({ id, label, icon: Icon }) => {
+        {NAV.filter((item) => item.id !== 'account' || isOwner).map(({ id, label, icon: Icon }) => {
           const isActive = active === id;
           return (
             <button
               key={id}
               onClick={() => onChange(id)}
               title={label}
+              aria-label={label}
               className={`relative flex h-10 w-full items-center justify-center rounded-full transition ${
                 isActive ? 'text-brass' : 'text-faint hover:text-ink'
               }`}
@@ -65,10 +71,10 @@ export function Rail({
           </span>
         )}
         {status && (
-          <div className="flex flex-col items-center gap-1.5" title={`${status.model} · ${live ? 'live' : 'simulation'}`}>
+          <div className="flex flex-col items-center gap-1.5" title={live ? `AI is on (${status.aiMode === 'full' ? 'unmasked' : 'masked'}) · ${status.model}` : 'No outside AI: fixed questions and rules only'}>
             <Seal tone={live ? 'ok' : 'warn'} pulse={live} />
             <span className={`font-mono text-[9px] tracking-[0.16em] ${live ? 'text-ok' : 'text-warn'}`}>
-              {live ? 'LIVE' : 'SIM'}
+              {live ? 'AI ON' : 'AI OFF'}
             </span>
           </div>
         )}
@@ -78,6 +84,13 @@ export function Rail({
           className="flex h-8 w-8 items-center justify-center rounded-full text-faint transition hover:text-brass"
         >
           {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+        </button>
+        <button
+          onClick={onSignOut}
+          title="Sign out"
+          className="flex h-8 w-8 items-center justify-center rounded-full text-faint transition hover:text-brass"
+        >
+          <LogOut className="h-4 w-4" />
         </button>
       </div>
     </aside>

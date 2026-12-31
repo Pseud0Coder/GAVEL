@@ -52,6 +52,8 @@ export interface OutreachMessage {
   content: string;
   timestamp: string;
   author: 'outreachAgent' | 'chatAgent' | 'handoffAgent' | 'client';
+  /** Set on real WhatsApp messages the provider refused. */
+  failed?: boolean;
 }
 
 export interface HandoffRecord {
@@ -61,6 +63,14 @@ export interface HandoffRecord {
   advocate: string;
   summary: string;
   clientClosing: string;
+}
+
+/** What the client agreed to, and which wording they saw. */
+export interface ConsentRecord {
+  at: string;
+  version: string;
+  ai: boolean;
+  aiWithdrawnAt?: string;
 }
 
 export interface Lead {
@@ -84,6 +94,7 @@ export interface Lead {
   analysis?: CaseAnalysis;
   outreach?: OutreachMessage[];
   handoff?: HandoffRecord;
+  consent?: ConsentRecord;
 }
 
 export const CHANNEL_LABELS: Record<IntakeChannel, string> = {
@@ -140,6 +151,8 @@ export interface KbDocument {
   chunkCount: number;
   uploadedAt: string;
   tier: string;
+  /** 'client' documents may be quoted to the public; 'internal' ones never leave the desk. */
+  audience: 'internal' | 'client';
   parseJobId?: string;
 }
 
@@ -169,6 +182,7 @@ export interface KbSearchHit {
 
 export interface PlatformStatus {
   mode: 'live' | 'simulation';
+  aiMode: AiMode;
   model: string;
   extractionModel: string;
   embeddingModel: string;
@@ -179,7 +193,27 @@ export interface PlatformStatus {
   demo?: { enabled: boolean; resetHours?: number; kbLimit?: number };
 }
 
-export type ActiveTab = 'console' | 'knowledge' | 'firm';
+export type ActiveTab = 'console' | 'knowledge' | 'firm' | 'account';
+
+/** off: nothing leaves the server. redacted: personal details are masked first. full: sent as written. */
+export type AiMode = 'off' | 'redacted' | 'full';
+
+export type BillingState = 'not_required' | 'active' | 'grace' | 'lapsed';
+
+export interface SessionInfo {
+  user: { id: string; name: string; email: string; role: 'owner' | 'member'; mustChange: boolean };
+  firm: { name: string; slug: string; isDemo: boolean };
+}
+
+export interface AccountInfo {
+  intakeUrl: string;
+  aiMode: AiMode;
+  aiAvailable: boolean;
+  team: { id: string; name: string; email: string; role: 'owner' | 'member' }[];
+  whatsapp: { serverReady: boolean; connected: boolean; number: string | null; phoneNumberId: string | null };
+  billing: { state: BillingState; paidUntil: string; priceInr: number | null; days: number; canPay: boolean };
+  audit: { at: string; actor: string; action: string; target: string }[];
+}
 
 export type TranscriptChannel = 'web' | 'whatsapp' | 'voice';
 

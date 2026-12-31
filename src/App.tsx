@@ -8,20 +8,25 @@ import type {
   Lead,
   LeadStatus,
   PlatformStatus,
+  SessionInfo,
   TranscriptChannel,
 } from './types';
 import {
   deleteLead,
   evaluateLead,
+  fetchAuth,
   fetchConfig,
   fetchLeads,
   fetchStatus,
+  logout,
+  onSignedOut,
   saveConfig,
   saveLeadNotes,
   screenLead,
   sendChat,
   updateLeadStatus,
   upsertLead,
+  type AuthState,
 } from './lib/api';
 import { coverage } from './lib/format';
 import { Rail } from './components/Rail';
@@ -31,9 +36,11 @@ import { MatterFile } from './components/MatterFile';
 import { Transcript } from './components/Transcript';
 import { KnowledgeBase } from './components/KnowledgeBase';
 import { FirmSettings } from './components/FirmSettings';
-import { Panel } from './components/ui';
+import { Account } from './components/Account';
+import { Login } from './components/Login';
+import { Notice, Panel } from './components/ui';
 
-const generateSessionId = () => `sess_${Math.random().toString(36).slice(2, 11)}`;
+const generateSessionId = () => `sess_${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
 
 const EMPTY_EXTRACTED = {
   fullName: '',
@@ -61,14 +68,36 @@ const SUGGESTIONS = [
   },
 ];
 
-const TABS: ActiveTab[] = ['console', 'knowledge', 'firm'];
+const TABS: ActiveTab[] = ['console', 'knowledge', 'firm', 'account'];
 
 function initialTab(): ActiveTab {
   const requested = new URLSearchParams(window.location.search).get('view');
   return TABS.includes(requested as ActiveTab) ? (requested as ActiveTab) : 'console';
 }
 
+/** Shows the desk only once the server confirms who is signed in. */
 export default function App() {
+  const [auth, setAuth] = useState<AuthState | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const load = useCallback(() => {
+    void fetchAuth().then(setAuth).catch(() => setFailed(true));
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', localStorage.getItem('gavel-theme') !== 'light');
+    onSignedOut(load);
+    load();
+  }, [load]);
+
+  if (!auth) return failed ? <div className="p-8"><Notice tone="danger">The desk could not be reached. Please refresh the page.</Notice></div> : null;
+  const { session } = auth;
+  if (!session || session.user.mustChange) return <Login auth={auth} onSession={(next) => setAuth({ ...auth, session: next })} />;
+  return <Desk key={session.user.id} session={session} onSignOut={() => void logout().finally(load)} />;
+}
+
+function Desk({ session, onSignOut }: { session: SessionInfo; onSignOut: () => void }) {
+  const isOwner = session.user.role === 'owner';
   const [activeTab, setActiveTab] = useState<ActiveTab>(initialTab);
   const [dark, setDark] = useState(() => {
     const stored = localStorage.getItem('gavel-theme');
@@ -254,6 +283,8 @@ export default function App() {
         dark={dark}
         onToggleTheme={() => setDark((d) => !d)}
         status={status}
+        isOwner={isOwner}
+        onSignOut={onSignOut}
       />
 
       {activeTab === 'console' && (
@@ -335,7 +366,13 @@ export default function App() {
 
       {activeTab === 'firm' && config && (
         <div className="h-full flex-1 overflow-hidden">
-          <FirmSettings config={config} status={status} onSave={handleSaveConfig} onRefreshStatus={refreshStatus} />
+          <FirmSettings config={config} canEdit={isOwner} status={status} onSave={handleSaveConfig} onRefreshStatus={refreshStatus} />
+        </div>
+      )}
+
+      {activeTab === 'account' && isOwner && (
+        <div className="h-full flex-1 overflow-hidden">
+          <Account onChanged={refreshStatus} />
         </div>
       )}
     </div>

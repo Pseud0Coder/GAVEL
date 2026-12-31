@@ -1,12 +1,12 @@
 import type { HandoffRecord, Lead } from '../../src/types';
-import { getConfig } from '../config';
-import { appendMessages, appendOutreach, patchLead } from '../leads';
-import { completeJson, isConfigured } from '../openrouter';
+import { aiFor } from '../ai';
+import type { Firm } from '../firms';
+import { appendExchange, patchLead } from '../leads';
 import { buildHandoffPrompt, HANDOFF_SCHEMA } from '../prompts';
 import { messageId } from './caseAnalysisAgent';
 
-function simulatedHandoff(lead: Lead, reason: HandoffRecord['reason']): { summary: string; clientClosing: string } {
-  const config = getConfig();
+function simulatedHandoff(firm: Firm, lead: Lead, reason: HandoffRecord['reason']): { summary: string; clientClosing: string } {
+  const config = firm.profile;
   const first = lead.fullName.split(' ')[0] || 'the client';
   const contact = [lead.phone, lead.email].filter(Boolean).join(' / ') || 'no contact channel captured';
   const summary = [
@@ -32,13 +32,14 @@ function simulatedHandoff(lead: Lead, reason: HandoffRecord['reason']): { summar
   return { summary, clientClosing: closing };
 }
 
-export async function runHandoff(lead: Lead, reason: HandoffRecord['reason']): Promise<Lead> {
-  const config = getConfig();
-  let result = simulatedHandoff(lead, reason);
+export async function runHandoff(firm: Firm, lead: Lead, reason: HandoffRecord['reason']): Promise<Lead> {
+  const config = firm.profile;
+  const ai = aiFor(firm, lead);
+  let result = simulatedHandoff(firm, lead, reason);
 
-  if (isConfigured()) {
+  if (ai) {
     try {
-      result = await completeJson<{ summary: string; clientClosing: string }>({
+      result = await ai.completeJson<{ summary: string; clientClosing: string }>({
         messages: [{ role: 'user', content: buildHandoffPrompt(lead, config, reason) }],
         schema: HANDOFF_SCHEMA,
         temperature: 0.3,
@@ -68,9 +69,7 @@ export async function runHandoff(lead: Lead, reason: HandoffRecord['reason']): P
     author: 'handoffAgent' as const,
   };
 
-  appendOutreach(lead.id, message);
-  appendMessages(lead.id, [...lead.messages, { id: message.id, role: 'model', content: message.content, timestamp: message.timestamp }]);
-
-  const updated = patchLead(lead.id, { handoff: record, completed: true });
+  appendExchange(firm.id, lead.id, [{ id: message.id, role: 'model', content: message.content, timestamp: message.timestamp }], [message]);
+  const updated = patchLead(firm.id, lead.id, { handoff: record, completed: true });
   return updated ?? lead;
 }
