@@ -1,12 +1,13 @@
 import { randomUUID } from 'crypto';
-import type { KbCitation, KbDocument, KbDocumentDetail, KbDocStatus, KbSearchHit } from '../../src/types';
-import { readJson, removeMarkdown, writeJson, writeMarkdown } from '../store';
-import { embedTexts, embeddingModel, isConfigured as openrouterConfigured } from '../openrouter';
+import type { KbCitation, KbDocument, KbDocumentDetail, KbSearchHit } from '../../src/types';
+import { many, one, run, transaction } from '../db';
+import { firmUsesAi } from '../ai';
+import { mustFirm } from '../firms';
+import { embedTexts, embeddingModel } from '../openrouter';
+import { parseLocally } from './local';
 import { chunkMarkdownPages } from './chunker';
 import { isConfigured as llamaConfigured, parsePdf, type ParseTier } from './llamaparse';
 import { hybridSearch, snippet, type IndexedChunk } from './retriever';
-
-interface StoredDoc extends KbDocument {}
 
 interface StoredChunk {
   id: string;
@@ -17,68 +18,57 @@ interface StoredChunk {
   embedding?: number[];
 }
 
-interface KbState {
-  docs: StoredDoc[];
-  chunks: StoredChunk[];
+interface Row {
+  data: string;
 }
 
 const CHUNK_ID = (docId: string, index: number) => `${docId}::${String(index).padStart(4, '0')}`;
 
-let state: KbState = readJson<KbState>('kb.json', { docs: [], chunks: [] });
+const indexes = new Map<string, IndexedChunk[]>();
 
-let indexed: IndexedChunk[] | null = null;
-
-function persist() {
-  writeJson('kb.json', state);
+function saveDoc(firmId: string, doc: KbDocument) {
+  run('UPDATE kb_docs SET data = ? WHERE firm_id = ? AND id = ?', JSON.stringify(doc), firmId, doc.id);
 }
 
-function buildIndex(): IndexedChunk[] {
-  const docNames = new Map(state.docs.map((d) => [d.id, d.name]));
-  return state.chunks.map((chunk) => ({
-    id: chunk.id,
-    docId: chunk.docId,
-    docName: docNames.get(chunk.docId) ?? 'Firm document',
-    page: chunk.page,
-    heading: chunk.heading,
-    text: chunk.text,
-    embedding: chunk.embedding,
-  }));
+function findDoc(firmId: string, docId: string): KbDocument | undefined {
+  const row = one<Row>('SELECT data FROM kb_docs WHERE firm_id = ? AND id = ?', firmId, docId);
+  return row && (JSON.parse(row.data) as KbDocument);
 }
 
-function index(): IndexedChunk[] {
-  if (!indexed) indexed = buildIndex();
-  return indexed;
+function index(firmId: string): IndexedChunk[] {
+  const cached = indexes.get(firmId);
+  if (cached) return cached;
+  const names = new Map(listDocuments(firmId).map((d) => [d.id, d.name]));
+  const built = many<Row>('SELECT data FROM kb_chunks WHERE firm_id = ? ORDER BY id', firmId).map((row) => {
+    const chunk = JSON.parse(row.data) as StoredChunk;
+    return { ...chunk, docName: names.get(chunk.docId) ?? 'Firm document' };
+  });
+  indexes.set(firmId, built);
+  return built;
 }
 
-function invalidate() {
-  indexed = null;
-}
-
-// Interrupted parses should not sit in limbo after a restart.
-for (const doc of state.docs) {
-  if (doc.status !== 'ready' && doc.status !== 'failed') {
-    doc.status = 'failed';
-    doc.error = 'Parsing interrupted by server restart. Re-upload the document.';
-    doc.stage = 'Failed';
+/** Interrupted parses should not sit in limbo after a restart. */
+export function failInterruptedParses() {
+  for (const row of many<Row & { firm_id: string }>('SELECT firm_id, data FROM kb_docs')) {
+    const doc = JSON.parse(row.data) as KbDocument;
+    if (doc.status === 'ready' || doc.status === 'failed') continue;
+    saveDoc(row.firm_id, { ...doc, status: 'failed', stage: 'Failed', error: 'Reading was interrupted by a restart. Upload the document again.' });
   }
 }
-persist();
 
-function updateDoc(docId: string, patch: Partial<StoredDoc>) {
-  const doc = state.docs.find((d) => d.id === docId);
-  if (!doc) return;
-  Object.assign(doc, patch);
-  persist();
+function updateDoc(firmId: string, docId: string, patch: Partial<KbDocument>) {
+  const doc = findDoc(firmId, docId);
+  if (doc) saveDoc(firmId, { ...doc, ...patch });
 }
 
-export function listDocuments(): KbDocument[] {
-  return [...state.docs].sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+export function listDocuments(firmId: string): KbDocument[] {
+  return many<Row>('SELECT data FROM kb_docs WHERE firm_id = ? ORDER BY uploaded_at DESC', firmId).map((r) => JSON.parse(r.data) as KbDocument);
 }
 
-export function documentDetail(docId: string): KbDocumentDetail | null {
-  const doc = state.docs.find((d) => d.id === docId);
+export function documentDetail(firmId: string, docId: string): KbDocumentDetail | null {
+  const doc = findDoc(firmId, docId);
   if (!doc) return null;
-  const preview = state.chunks
+  const preview = index(firmId)
     .filter((c) => c.docId === docId)
     .slice(0, 24)
     .map((c) => ({
@@ -91,21 +81,13 @@ export function documentDetail(docId: string): KbDocumentDetail | null {
   return { ...doc, preview };
 }
 
-export function kbStats() {
-  return { documents: state.docs.length, chunks: state.chunks.length };
+export function kbStats(firmId: string) {
+  return { documents: listDocuments(firmId).length, chunks: index(firmId).length };
 }
 
-export function deleteDocument(docId: string): boolean {
-  const before = state.docs.length;
-  state.docs = state.docs.filter((d) => d.id !== docId);
-  state.chunks = state.chunks.filter((c) => c.docId !== docId);
-  if (state.docs.length !== before) {
-    removeMarkdown(docId);
-    invalidate();
-    persist();
-    return true;
-  }
-  return false;
+export function deleteDocument(firmId: string, docId: string): boolean {
+  indexes.delete(firmId);
+  return run('DELETE FROM kb_docs WHERE firm_id = ? AND id = ?', firmId, docId) > 0;
 }
 
 export interface IngestInput {
@@ -113,10 +95,11 @@ export interface IngestInput {
   filename: string;
   sizeBytes: number;
   tier: ParseTier;
+  audience: KbDocument['audience'];
 }
 
-export function createDocument(input: IngestInput): KbDocument {
-  const doc: StoredDoc = {
+export function createDocument(firmId: string, input: IngestInput): KbDocument {
+  const doc: KbDocument = {
     id: `doc_${randomUUID().slice(0, 8)}`,
     name: input.filename,
     sizeBytes: input.sizeBytes,
@@ -126,17 +109,17 @@ export function createDocument(input: IngestInput): KbDocument {
     chunkCount: 0,
     uploadedAt: new Date().toISOString(),
     tier: input.tier,
+    audience: input.audience,
   };
-  state.docs.push(doc);
-  persist();
-  void runIngest(doc.id, input);
+  run('INSERT INTO kb_docs (firm_id, id, uploaded_at, data) VALUES (?, ?, ?, ?)', firmId, doc.id, doc.uploadedAt, JSON.stringify(doc));
+  void runIngest(firmId, doc.id, input);
   return doc;
 }
 
-async function runIngest(docId: string, input: IngestInput) {
+async function runIngest(firmId: string, docId: string, input: IngestInput) {
   try {
-    if (!llamaConfigured()) {
-      updateDoc(docId, {
+    if (input.tier !== 'local' && !llamaConfigured()) {
+      updateDoc(firmId, docId, {
         status: 'failed',
         stage: 'Failed',
         error: 'LlamaParse is not configured. Set LLAMA_CLOUD_API_KEY to index documents.',
@@ -144,21 +127,18 @@ async function runIngest(docId: string, input: IngestInput) {
       return;
     }
 
-    updateDoc(docId, { status: 'parsing', stage: 'Uploading to LlamaParse' });
-    const result = await parsePdf(input.buffer, input.filename, input.tier, {
+    updateDoc(firmId, docId, { status: 'parsing', stage: input.tier === 'local' ? 'Reading on this server' : 'Uploading to LlamaParse' });
+    const result = input.tier === 'local' ? await parseLocally(input.buffer) : await parsePdf(input.buffer, input.filename, input.tier, {
       onStage: (stage) => {
         const mapped = stage.startsWith('Parsing document (') ? `Parsing · ${stage.match(/\(([^)]+)\)/)?.[1] ?? ''}` : stage;
-        updateDoc(docId, { stage: mapped });
+        updateDoc(firmId, docId, { stage: mapped });
       },
     });
 
-    writeMarkdown(docId, result.pages.map((p) => `<!-- page ${p.page} -->\n${p.markdown}`).join('\n\n'));
-
-    updateDoc(docId, {
+    updateDoc(firmId, docId, {
       status: 'indexing',
       stage: 'Chunking text',
       pages: result.pages.length,
-      parseJobId: result.jobId,
     });
 
     const rawChunks = chunkMarkdownPages(result.pages);
@@ -170,9 +150,9 @@ async function runIngest(docId: string, input: IngestInput) {
       text: chunk.text,
     }));
 
-    if (stored.length && embeddingModel() && openrouterConfigured()) {
+    if (stored.length && embeddingModel() && embeddingsAllowed(firmId)) {
       try {
-        updateDoc(docId, { stage: 'Computing embeddings' });
+        updateDoc(firmId, docId, { stage: 'Computing embeddings' });
         const embeddings = await embedTexts(stored.map((c) => c.text));
         embeddings.forEach((embedding, i) => {
           if (stored[i]) stored[i].embedding = embedding;
@@ -182,9 +162,15 @@ async function runIngest(docId: string, input: IngestInput) {
       }
     }
 
-    state.chunks = [...state.chunks.filter((c) => c.docId !== docId), ...stored];
-    invalidate();
-    updateDoc(docId, {
+    // The document may have been removed while it was being read.
+    if (!findDoc(firmId, docId)) return;
+    transaction(() => {
+      for (const chunk of stored) {
+        run('INSERT INTO kb_chunks (firm_id, doc_id, id, data) VALUES (?, ?, ?, ?)', firmId, docId, chunk.id, JSON.stringify(chunk));
+      }
+    });
+    indexes.delete(firmId);
+    updateDoc(firmId, docId, {
       status: 'ready',
       stage: 'Ready',
       chunkCount: stored.length,
@@ -193,20 +179,31 @@ async function runIngest(docId: string, input: IngestInput) {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown parsing error';
     console.error(`[kb] ingest failed for ${docId}:`, message);
-    updateDoc(docId, { status: 'failed', stage: 'Failed', error: message });
+    updateDoc(firmId, docId, { status: 'failed', stage: 'Failed', error: message });
   }
 }
 
+/** Search by meaning sends text to an outside service, so it needs the firm to have allowed unmasked text. */
+const embeddingsAllowed = (firmId: string) => {
+  const firm = mustFirm(firmId);
+  return firm.aiMode === 'full' && firmUsesAi(firm);
+};
+
 export async function searchKnowledge(
+  firmId: string,
   query: string,
   k = 5,
-  options: { threshold?: number; semanticWeight?: number } = {},
+  options: { threshold?: number; semanticWeight?: number; clientOnly?: boolean; semantic?: boolean } = {},
 ): Promise<KbSearchHit[]> {
-  const chunks = index();
+  let chunks = index(firmId);
+  if (options.clientOnly) {
+    const shared = new Set(listDocuments(firmId).filter((d) => d.audience === 'client').map((d) => d.id));
+    chunks = chunks.filter((c) => shared.has(c.docId));
+  }
   if (!chunks.length || !query.trim()) return [];
 
   let queryEmbedding: number[] | null = null;
-  if (embeddingModel() && openrouterConfigured() && chunks.some((c) => c.embedding?.length)) {
+  if (options.semantic && embeddingModel() && embeddingsAllowed(firmId) && chunks.some((c) => c.embedding?.length)) {
     try {
       const [embedding] = await embedTexts([query]);
       queryEmbedding = embedding ?? null;
@@ -229,8 +226,13 @@ export async function searchKnowledge(
   }));
 }
 
-export async function retrieveCitations(query: string, k = 4): Promise<KbCitation[]> {
-  const hits = await searchKnowledge(query, k, { threshold: 0.08 });
+export async function retrieveCitations(
+  firmId: string,
+  query: string,
+  k = 4,
+  options: { clientOnly?: boolean; semantic?: boolean } = {},
+): Promise<KbCitation[]> {
+  const hits = await searchKnowledge(firmId, query, k, { threshold: 0.08, ...options });
   return hits.map((hit) => ({
     docId: hit.docId,
     docName: hit.docName,

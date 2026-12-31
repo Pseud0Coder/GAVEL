@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   BookOpen,
   FileText,
@@ -20,8 +19,9 @@ const PENDING = new Set(['queued', 'parsing', 'indexing']);
 export function KnowledgeBase({ onIndexChanged }: { onIndexChanged: () => void }) {
   const [docs, setDocs] = useState<KbDocument[]>([]);
   const [tiers, setTiers] = useState<{ value: string; label: string }[]>([]);
-  const [tier, setTier] = useState('cost_effective');
-  const [configured, setConfigured] = useState(true);
+  const [tier, setTier] = useState('local');
+  const [audience, setAudience] = useState<'internal' | 'client'>('internal');
+  const [llamaparse, setLlamaparse] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<KbDocumentDetail | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -38,8 +38,7 @@ export function KnowledgeBase({ onIndexChanged }: { onIndexChanged: () => void }
       const data = await fetchKbDocuments();
       setDocs(data.documents);
       setTiers(data.tiers);
-      setTier((prev) => (prev === 'cost_effective' ? data.defaultTier : prev));
-      setConfigured(data.configured);
+      setLlamaparse(data.llamaparse);
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Failed to load documents');
     }
@@ -88,7 +87,7 @@ export function KnowledgeBase({ onIndexChanged }: { onIndexChanged: () => void }
     setUploadError(null);
     setUploading(true);
     try {
-      const doc = await uploadKbDocument(file, tier);
+      const doc = await uploadKbDocument(file, tier, audience);
       setSelectedId(doc.id);
       await loadDocs();
       onIndexChanged();
@@ -131,22 +130,10 @@ export function KnowledgeBase({ onIndexChanged }: { onIndexChanged: () => void }
           The firm's own <span className="text-faint">precedent</span>
         </h1>
         <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted">
-          Documents here calibrate the intake assistant and ground the screening notes. Uploaded PDFs are parsed
-          by LlamaParse into structured markdown, chunked with heading context, and indexed for hybrid retrieval —
-          lexical (BM25) plus embeddings. Every citation the assistant shows points here.
+          Documents here calibrate the intake assistant and ground the screening notes. PDFs are
+          read on this server unless you choose LlamaParse. Only documents you mark for clients can be quoted in
+          their conversations.
         </p>
-
-        {!configured && (
-          <div className="mt-5 flex items-start gap-2.5 rounded-lg border border-warn/40 bg-warn-wash p-4">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
-            <div className="text-[12.5px] leading-relaxed text-ink">
-              <span className="font-semibold">LlamaParse is not connected.</span> Set{' '}
-              <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px]">LLAMA_CLOUD_API_KEY</code> in
-              your <code className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px]">.env</code> and restart
-              the server to index documents. Saved documents remain viewable meanwhile.
-            </div>
-          </div>
-        )}
 
         {uploadError && (
           <div className="mt-5 flex items-start justify-between gap-3 rounded-lg border border-danger/30 bg-danger-wash p-3.5 text-[12px] text-danger">
@@ -162,22 +149,19 @@ export function KnowledgeBase({ onIndexChanged }: { onIndexChanged: () => void }
           <div
             onDragOver={(e) => {
               e.preventDefault();
-              if (configured) setDragActive(true);
+              setDragActive(true);
             }}
             onDragLeave={() => setDragActive(false)}
             onDrop={(e) => {
               e.preventDefault();
               setDragActive(false);
-              if (configured) void handleFiles(e.dataTransfer.files);
+              void handleFiles(e.dataTransfer.files);
             }}
-            onClick={() => configured && fileInput.current?.click()}
-            title={configured ? undefined : 'Connect LlamaParse to enable indexing'}
+            onClick={() => fileInput.current?.click()}
             className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-7 text-center transition lg:col-span-2 ${
-              !configured
-                ? 'cursor-not-allowed border-line bg-surface-2/40 opacity-70'
-                : dragActive
-                  ? 'cursor-pointer border-brass bg-brass-wash/50'
-                  : 'cursor-pointer border-line-strong/70 bg-surface hover:border-brass/60'
+              dragActive
+                ? 'cursor-pointer border-brass bg-brass-wash/50'
+                : 'cursor-pointer border-line-strong/70 bg-surface hover:border-brass/60'
             }`}
           >
             <input
@@ -197,28 +181,35 @@ export function KnowledgeBase({ onIndexChanged }: { onIndexChanged: () => void }
               Firm manuals, engagement policies, standard letters, checklists. PDF is supported today; more formats
               will plug into the same pipeline.
             </p>
-            <div className="mt-3 flex items-center gap-2">
-              <MonoTag tone="ok">hybrid retrieval</MonoTag>
-              <MonoTag>llamaparse</MonoTag>
-            </div>
           </div>
 
           <Panel className="flex flex-col justify-between">
             <div>
-              <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-faint">Parse tier</span>
+              <label htmlFor="kb-audience" className="text-[12.5px] text-muted">Who may see it</label>
               <select
+                id="kb-audience"
+                value={audience}
+                onChange={(e) => setAudience(e.target.value as 'internal' | 'client')}
+                className="mb-4 mt-1.5 w-full rounded-md border border-line bg-paper px-3 py-2.5 text-[12.5px] text-ink outline-none focus:border-brass/60"
+              >
+                <option value="internal">Desk only</option>
+                <option value="client">Clients too: the assistant may quote it</option>
+              </select>
+              <label htmlFor="kb-tier" className="text-[12.5px] text-muted">How to read it</label>
+              <select
+                id="kb-tier"
                 value={tier}
                 onChange={(e) => setTier(e.target.value)}
                 className="mt-2 w-full rounded-md border border-line bg-paper px-3 py-2.5 text-[12.5px] text-ink outline-none focus:border-brass/60"
               >
                 {tiers.map((t) => (
-                  <option key={t.value} value={t.value}>
+                  <option key={t.value} value={t.value} disabled={t.value !== 'local' && !llamaparse}>
                     {t.label}
                   </option>
                 ))}
               </select>
               <p className="mt-3 text-[11.5px] leading-relaxed text-muted">
-                Text-heavy policies parse well on cost-effective. Use agentic for scanned notices and dense tables.
+                Scanned pages need LlamaParse, which receives the whole document. Desk-only documents can still inform screening notes, which use AI if you allow it.
               </p>
             </div>
             <div className="mt-4 border-t border-line pt-3">
@@ -308,7 +299,8 @@ export function KnowledgeBase({ onIndexChanged }: { onIndexChanged: () => void }
                         <span>{formatBytes(doc.sizeBytes)}</span>
                         {doc.pages !== null && <span>{doc.pages} pages</span>}
                         <span>{doc.chunkCount} chunks</span>
-                        <span>tier · {doc.tier}</span>
+                        <span>{doc.audience === 'client' ? 'clients too' : 'desk only'}</span>
+                        <span>{doc.tier === 'local' ? 'read here' : 'llamaparse'}</span>
                         <span>{timeAgo(doc.uploadedAt)}</span>
                       </div>
                       {(PENDING.has(doc.status) || doc.error) && (

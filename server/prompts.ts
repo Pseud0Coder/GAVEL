@@ -1,6 +1,7 @@
 import type {
   ChatMessage,
   ConflictScreen,
+  ExtractionResult,
   FirmConfig,
   FollowUpPreference,
   IntakeChannel,
@@ -20,6 +21,13 @@ Two sentences at most. Do not ask again for anything the form already supplied.`
   call: `CHANNEL: voice call.
 Write short spoken sentences that read naturally aloud. No markdown, no lists.`,
 };
+
+/** Matches are described without the matched name: it belongs to a different client of the firm. */
+function conflictLinesFor(screen: ConflictScreen): string {
+  return screen.matches
+    .map((m) => `- ${m.severity.toUpperCase()} · ${m.kind === 'adverse_party' ? `file ${m.reference}` : 'firm document'} · ${m.detail}`)
+    .join('\n');
+}
 
 function toneLine(config: FirmConfig): string {
   return config.tone === 'empathetic'
@@ -48,6 +56,7 @@ export function buildIntakeSystemPrompt(
   config: FirmConfig,
   citations: KbCitation[],
   channel: IntakeChannel = 'web',
+  onFile: Partial<ExtractionResult> = {},
 ): string {
   return `You are the intake assistant for ${config.firmName}, a legal practice. You are the first point of contact for people who may need legal help. You are not a lawyer and you never act like one.
 
@@ -68,6 +77,18 @@ FIRM PROFILE — the only general facts you may state
 - Urgent matters line: ${config.emergencyPhone || 'an advocate will confirm'}
 
 ${kbBlock(citations)}
+
+ALREADY ON FILE — do not ask for these again
+${
+  [
+    onFile.fullName && `- Client name: ${onFile.fullName}`,
+    (onFile.phone || onFile.email) && `- Contact: ${[onFile.phone, onFile.email].filter(Boolean).join(' / ')}`,
+    onFile.opposingParty && `- Opposing party: ${onFile.opposingParty}`,
+    onFile.urgency && `- Urgency: ${onFile.urgency}`,
+  ]
+    .filter(Boolean)
+    .join('\n') || '- Nothing yet'
+}
 
 INTAKE PIPELINE — gather conversationally, never as a form
 1. Full name and one contact channel (email or phone).
@@ -154,7 +175,7 @@ export function buildEvaluationPrompt(
     : 'No firm documents matched.';
 
   const conflictLines = screen.matches.length
-    ? screen.matches.map((m) => `- ${m.severity.toUpperCase()} · ${m.label} · ${m.detail}`).join('\n')
+    ? conflictLinesFor(screen)
     : '- No adverse-party or document matches found.';
 
   return `You are the intake screening officer for ${config.firmName}. Produce an advocate-only case note. It is internal work product, never shown to the client.
@@ -172,7 +193,7 @@ Matter classification: ${lead.matterType || 'unclassified'}
 Urgency stated by client: ${lead.urgency || 'none stated'}
 
 CONFLICT SCREEN (computed by the desk, not by you)
-Status: ${screen.status.toUpperCase()}
+Status: ${lead.opposingParty ? screen.status.toUpperCase() : 'NOT CHECKED, no other party named'}
 ${conflictLines}
 
 FIRM KNOWLEDGE BASE EXCERPTS
@@ -239,7 +260,7 @@ export function buildCaseAnalysisPrompt(
     ? citations.map((c, i) => `[KB:${i + 1}] ${c.docName}${c.page ? ` · page ${c.page}` : ''}\n"""\n${c.snippet}\n"""`).join('\n\n')
     : 'No firm documents matched.';
   const conflict = screen.matches.length
-    ? screen.matches.map((m) => `- ${m.severity.toUpperCase()}: ${m.label} — ${m.detail}`).join('\n')
+    ? conflictLinesFor(screen)
     : '- No adverse-party or document matches.';
 
   return `You triage new enquiries for ${config.firmName}. Analyse this website form submission and return the structured fields.

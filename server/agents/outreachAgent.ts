@@ -1,12 +1,12 @@
 import type { CaseAnalysis, IntakeChannel, Lead, OutreachMessage } from '../../src/types';
-import { getConfig } from '../config';
-import { appendOutreach, appendMessages, patchLead } from '../leads';
-import { complete, isConfigured } from '../openrouter';
+import { aiFor } from '../ai';
+import type { Firm } from '../firms';
+import { appendExchange, patchLead } from '../leads';
 import { buildOutreachPrompt } from '../prompts';
 import { messageId } from './caseAnalysisAgent';
 
-function simulatedOutreach(lead: Lead, analysis: CaseAnalysis, channel: IntakeChannel): string {
-  const firm = getConfig().firmName;
+function simulatedOutreach(firmName: string, lead: Lead, analysis: CaseAnalysis, channel: IntakeChannel): string {
+  const firm = firmName;
   const first = lead.fullName.split(' ')[0] || 'there';
   const matter = analysis.matterType || lead.matterType || 'your matter';
   const party = lead.opposingParty ? ` with ${lead.opposingParty}` : '';
@@ -25,21 +25,23 @@ function simulatedOutreach(lead: Lead, analysis: CaseAnalysis, channel: IntakeCh
     return `${firm}: hello ${first}, we have your enquiry about the ${matter}${party}. Has anything arrived in writing, such as a notice or letter? Reply here and an advocate will pick it up.`;
   }
 
-  return `${firm === 'Kapoor & Co. Advocates' ? 'Hello' : 'Hello'} ${first}, this is the intake desk at ${firm}. We have received your enquiry about the ${matter}${party}. ${deadline}Could you tell me whether you have received anything in writing, such as a notice or letter? An advocate will review your file from there.`;
+  return `Hello ${first}, this is the intake desk at ${firm}. We have received your enquiry about the ${matter}${party}. ${deadline}Could you tell me whether you have received anything in writing, such as a notice or letter? An advocate will review your file from there.`;
 }
 
 export async function runOutreach(
+  firm: Firm,
   lead: Lead,
   analysis: CaseAnalysis,
   preference: NonNullable<Lead['followUp']>,
 ): Promise<{ lead: Lead; message: OutreachMessage }> {
-  const config = getConfig();
+  const config = firm.profile;
+  const ai = aiFor(firm, lead);
   const channel: IntakeChannel = preference === 'ai_call' ? 'call' : preference === 'ai_sms' ? 'sms' : 'whatsapp';
 
   let content = '';
-  if (isConfigured()) {
+  if (ai) {
     try {
-      const result = await complete({
+      const result = await ai.complete({
         messages: [{ role: 'user', content: buildOutreachPrompt(lead, config, channel, preference) }],
         temperature: 0.5,
         maxTokens: 260,
@@ -50,7 +52,7 @@ export async function runOutreach(
       console.error('[outreachAgent] model path failed, using simulation:', err);
     }
   }
-  if (!content) content = simulatedOutreach(lead, analysis, channel);
+  if (!content) content = simulatedOutreach(config.firmName, lead, analysis, channel);
 
   const message: OutreachMessage = {
     id: messageId('out'),
@@ -61,12 +63,8 @@ export async function runOutreach(
     author: 'outreachAgent',
   };
 
-  appendOutreach(lead.id, message);
-  appendMessages(lead.id, [
-    ...lead.messages,
-    { id: message.id, role: 'model', content, timestamp: message.timestamp },
-  ]);
-  const updated = patchLead(lead.id, { followUp: preference });
+  appendExchange(firm.id, lead.id, [{ id: message.id, role: 'model', content, timestamp: message.timestamp }], [message]);
+  const updated = patchLead(firm.id, lead.id, { followUp: preference });
 
   return { lead: updated ?? lead, message };
 }

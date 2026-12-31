@@ -19,18 +19,16 @@ export interface ParseResult {
   pages: ParsedPage[];
 }
 
-export type ParseTier = 'cost_effective' | 'agentic' | 'agentic_plus';
+export type ParseTier = 'local' | 'cost_effective' | 'agentic' | 'agentic_plus';
 
 export const PARSE_TIERS: { value: ParseTier; label: string }[] = [
-  { value: 'cost_effective', label: 'Cost effective — text-heavy documents' },
-  { value: 'agentic', label: 'Agentic — visually rich documents' },
-  { value: 'agentic_plus', label: 'Agentic+ — hardest layouts, max accuracy' },
+  { value: 'local', label: 'On this server — nothing is sent out, typed PDFs only' },
+  { value: 'cost_effective', label: 'LlamaParse, cost effective — text-heavy documents' },
+  { value: 'agentic', label: 'LlamaParse, agentic — visually rich documents' },
+  { value: 'agentic_plus', label: 'LlamaParse, agentic+ — hardest layouts, max accuracy' },
 ];
 
-export function defaultTier(): ParseTier {
-  const raw = process.env.LLAMA_PARSE_TIER?.trim() as ParseTier | undefined;
-  return raw && PARSE_TIERS.some((t) => t.value === raw) ? raw : 'cost_effective';
-}
+export const defaultTier = (): ParseTier => 'local';
 
 function apiKey(): string | null {
   const key = process.env.LLAMA_CLOUD_API_KEY?.trim();

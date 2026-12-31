@@ -26,6 +26,11 @@ export interface CompletionResult {
   usage?: { promptTokens: number; completionTokens: number; costUsd?: number };
 }
 
+/** Only providers that do not keep or train on prompts. OPENROUTER_ZDR=true also demands zero retention. */
+function providerRules(): Record<string, unknown> {
+  return { data_collection: 'deny', ...(process.env.OPENROUTER_ZDR === 'true' ? { zdr: true } : {}) };
+}
+
 function apiKey(): string | null {
   const key = process.env.OPENROUTER_API_KEY?.trim();
   if (!key || key === 'MY_OPENROUTER_API_KEY') return null;
@@ -81,7 +86,7 @@ async function postJson(path: string, body: unknown, timeoutMs: number): Promise
       const res = await fetchWithTimeout(`${baseUrl()}${path}`, {
         method: 'POST',
         headers: headers(),
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...(body as object), provider: providerRules() }),
       }, timeoutMs);
       if (res.status === 429 || res.status >= 500) {
         const text = await res.text();

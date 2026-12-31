@@ -2,15 +2,17 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, PlugZap, Plus, RefreshCw, X } from 'lucide-react';
 import type { FirmConfig, PlatformStatus } from '../types';
 import { TONE_OPTIONS } from '../types';
-import { MonoTag, Panel, SectionLabel, Seal, Spinner } from './ui';
+import { MonoTag, Notice, Panel, SectionLabel, Seal, Spinner } from './ui';
 
 export function FirmSettings({
   config,
+  canEdit,
   status,
   onSave,
   onRefreshStatus,
 }: {
   config: FirmConfig;
+  canEdit: boolean;
   status: PlatformStatus | null;
   onSave: (config: FirmConfig) => Promise<void>;
   onRefreshStatus: () => void;
@@ -19,6 +21,7 @@ export function FirmSettings({
   const [newArea, setNewArea] = useState('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setDraft(config);
@@ -36,10 +39,16 @@ export function FirmSettings({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    await onSave(draft);
-    setSaving(false);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2600);
+    setError(null);
+    try {
+      await onSave(draft);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2600);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The profile was not saved.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const inputClass =
@@ -65,7 +74,11 @@ export function FirmSettings({
           </div>
         )}
 
-        <form onSubmit={submit} className="mt-6 space-y-5 pb-10">
+        {error && <Notice tone="danger" className="mt-5">{error}</Notice>}
+        {!canEdit && <Notice tone="info" className="mt-5">Only the firm's owner can change this profile.</Notice>}
+
+        <form onSubmit={submit} className="mt-6 pb-10">
+          <fieldset disabled={!canEdit} className="space-y-5">
           <Panel className="space-y-5">
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
               <div>
@@ -167,6 +180,7 @@ export function FirmSettings({
           >
             {saving ? 'Saving…' : 'Save firm profile'}
           </button>
+          </fieldset>
         </form>
 
         {/* Integrations */}

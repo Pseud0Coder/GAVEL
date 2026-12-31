@@ -1,220 +1,148 @@
-import { Router } from 'express';
 import { randomUUID } from 'crypto';
-import type { ChatMessage, IntakeChannel, Lead, OutreachMessage } from '../../src/types';
-import { getConfig } from '../config';
-import { appendMessages, appendOutreach, findLead, patchLead, upsertLead } from '../leads';
+import { Router } from 'express';
+import type { IntakeChannel, Lead } from '../../src/types';
 import { runCaseAnalysis } from '../agents/caseAnalysisAgent';
-import { runChatAgent } from '../agents/chatAgent';
 import { runHandoff } from '../agents/handoffAgent';
 import { runOutreach } from '../agents/outreachAgent';
+import { handle } from '../auth';
+import { consentNotice, consentRecord } from '../consent';
+import { firmBySlug } from '../firms';
+import { handleClientMessage, MAX_MESSAGE_CHARS, outreach, record, threadChannelOf } from '../intake';
+import { inOrder } from '../limits';
+import { createLead, findLead, matterRef, patchLead } from '../leads';
+import { demoEnabled } from '../demo';
 
+/** Public, client-facing endpoints for one firm: /api/public/<firm>/... */
 export const intakeRouter = Router();
 
-function greetingFor(channel: IntakeChannel, firmName: string): string {
-  if (channel === 'sms') {
-    return `${firmName}: hello, you have reached the intake desk. Please describe your matter in a line or two and we will take it from there. An advocate reviews every message.`;
+intakeRouter.param('slug', (req, res, next, slug: string) => {
+  const firm = firmBySlug(slug);
+  if (!firm || (firm.isDemo && !demoEnabled())) return res.status(404).json({ error: 'Firm not found' });
+  req.firm = firm;
+  next();
+});
+
+function greetingFor(channel: IntakeChannel, firmName: string, name: string): string {
+  const first = name.split(' ')[0];
+  if (channel === 'web') {
+    return `Thank you, ${first}. You have reached the intake desk at ${firmName}. Please tell me what has happened in your own words, and I will take down the details for an advocate to review.`;
   }
-  if (channel === 'whatsapp') {
-    return `Hello, you have reached the intake desk at ${firmName}. Tell me what has happened in your own words and I will take down the details for an advocate.`;
-  }
-  return `Welcome to ${firmName}. I can take down the details of what has happened, and our advocates will review them and call you back. May I start with your name, and the best phone or email to reach you?`;
+  return `Hello ${first}, you have reached the intake desk at ${firmName}. Tell me what has happened in your own words and I will take down the details for an advocate.`;
 }
 
-function threadChannelOf(lead: Lead): IntakeChannel {
-  if (lead.followUp === 'ai_whatsapp') return 'whatsapp';
-  if (lead.followUp === 'ai_sms') return 'sms';
-  if (lead.followUp === 'ai_call') return 'call';
-  return lead.channel ?? 'web';
-}
-
+/** What the client's own browser may see: no notes, internal summary, priority or conflict result. */
 function clientSafe(lead: Lead) {
   return {
     id: lead.id,
-    channel: lead.channel ?? 'web',
+    reference: matterRef(lead),
     threadChannel: threadChannelOf(lead),
     followUp: lead.followUp,
-    status: lead.status,
     completed: lead.completed,
-    clientName: lead.fullName,
-    matterType: lead.matterType,
-    messages: lead.outreach ?? [],
-    analysis: lead.analysis
-      ? {
-          clientSafeSummary: lead.analysis.clientSafeSummary,
-          urgencyLevel: lead.analysis.urgencyLevel,
-          matterType: lead.analysis.matterType,
-        }
-      : undefined,
-    handoff: lead.handoff,
+    usesAi: Boolean(lead.consent?.ai),
+    matterType: lead.analysis?.matterType || lead.matterType,
+    messages: (lead.outreach ?? []).map(({ id, direction, content, timestamp }) => ({ id, direction, content, timestamp })),
+    summary: lead.analysis?.clientSafeSummary,
+    closing: lead.handoff?.clientClosing,
   };
 }
 
-function mirrorToMessages(lead: Lead, inbound: OutreachMessage, agentReply: ChatMessage) {
-  appendMessages(lead.id, [...lead.messages, inboundAsChat(inbound), agentReply]);
+const field = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+/** Shared by the form and the chat, so both collect consent and contact details before anything else. */
+function readContact(body: Record<string, unknown>) {
+  const contact = { fullName: field(body.fullName, 120), email: field(body.email, 200), phone: field(body.phone, 40) };
+  if (body.consentStore !== true) return { error: 'Please agree that the firm may keep your details, or call the firm instead.' };
+  if (!contact.fullName || !(contact.email || contact.phone)) return { error: 'Your name and a phone number or email are required.' };
+  return { contact };
 }
 
-function inboundAsChat(message: OutreachMessage): ChatMessage {
-  return { id: message.id, role: 'user', content: message.content, timestamp: message.timestamp };
-}
+intakeRouter.get('/public/:slug/config', (req, res) => {
+  const { firm } = req;
+  res.json({
+    ...firm.profile,
+    isDemo: firm.isDemo,
+    whatsapp: firm.waNumber?.replace(/\D/g, '') || null,
+    consent: consentNotice(firm),
+  });
+});
 
-/* ---------------------------------------------------------------------------
-   1. Website form. The form is analysed, then the client's chosen follow-up
-   path decides which agent picks the matter up.
---------------------------------------------------------------------------- */
-intakeRouter.post('/intake/form', async (req, res) => {
-  const body = req.body as {
-    fullName?: string;
-    email?: string;
-    phone?: string;
-    matterType?: string;
-    coreIssue?: string;
-    opposingParty?: string;
-    urgency?: string;
-    followUp?: Lead['followUp'];
-  };
+intakeRouter.post('/public/:slug/intake/form', handle(async (req, res) => {
+  const { firm } = req;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const { contact, error } = readContact(body);
+  if (!contact) return res.status(400).json({ error });
+  const coreIssue = field(body.coreIssue, MAX_MESSAGE_CHARS);
+  if (!coreIssue) return res.status(400).json({ error: 'Please describe what has happened.' });
 
-  if (!body.fullName?.trim() || !(body.email?.trim() || body.phone?.trim()) || !body.coreIssue?.trim()) {
-    return res.status(400).json({ error: 'Name, one contact channel, and a description of the matter are required.' });
-  }
+  // The assistant follow-ups are acted out on screen, so they exist in the demo only.
+  const requested = body.followUp as Lead['followUp'];
+  const followUp = firm.isDemo && (['ai_call', 'ai_whatsapp', 'ai_sms'] as const).includes(requested as never) ? requested! : 'lawyer_callback';
 
-  const followUp = (['ai_call', 'ai_whatsapp', 'ai_sms', 'lawyer_callback'] as const).includes(body.followUp as never)
-    ? (body.followUp as Lead['followUp'])
-    : 'lawyer_callback';
-
-  const id = `web_${randomUUID().slice(0, 8)}`;
-  let lead = upsertLead({
-    id,
-    fullName: body.fullName.trim(),
-    email: body.email?.trim() ?? '',
-    phone: body.phone?.trim() ?? '',
-    matterType: body.matterType?.trim() ?? '',
-    coreIssue: body.coreIssue.trim(),
-    opposingParty: body.opposingParty?.trim() ?? '',
-    urgency: body.urgency?.trim() ?? '',
+  let lead = createLead(firm.id, {
+    id: `form_${randomUUID()}`,
+    ...contact,
+    coreIssue,
+    matterType: field(body.matterType, 100),
+    opposingParty: field(body.opposingParty, 300),
+    urgency: field(body.urgency, 500),
     channel: 'form',
     followUp,
     source: 'website form',
-    completed: false,
-    messages: [],
+    consent: consentRecord(firm, body.consentAi === true),
   });
 
-  const analysis = await runCaseAnalysis(lead);
-  lead = patchLead(lead.id, { analysis }) ?? lead;
-
-  if (followUp === 'lawyer_callback') {
-    lead = await runHandoff(lead, 'lawyer_callback_requested');
-  } else {
-    const result = await runOutreach(lead, analysis, followUp);
-    lead = result.lead;
-  }
-
-  res.status(201).json({ session: clientSafe(lead), analysis, generator: analysis.generator });
-});
-
-/* ---------------------------------------------------------------------------
-   2-4. Hosted chat, WhatsApp, SMS. One agent, segregated by channel.
---------------------------------------------------------------------------- */
-intakeRouter.post('/intake/start', (req, res) => {
-  const requested = req.body?.channel as IntakeChannel | undefined;
-  const channel: IntakeChannel = requested === 'whatsapp' || requested === 'sms' ? requested : 'web';
-  const config = getConfig();
-  const id = `${channel}_${randomUUID().slice(0, 8)}`;
-
-  const greeting: OutreachMessage = {
-    id: `greet_${randomUUID().slice(0, 8)}`,
-    channel,
-    direction: 'outbound',
-    content: greetingFor(channel, config.firmName),
-    timestamp: new Date().toISOString(),
-    author: 'chatAgent',
-  };
-
-  const lead = upsertLead({
-    id,
-    channel,
-    source: channel === 'whatsapp' ? 'WhatsApp' : channel === 'sms' ? 'SMS' : 'website chat',
-    messages: [{ id: greeting.id, role: 'model', content: greeting.content, timestamp: greeting.timestamp }],
-    outreach: [greeting],
-    completed: false,
-    analysis: undefined,
-    handoff: undefined,
-  });
+  const analysis = await runCaseAnalysis(firm, lead);
+  lead = patchLead(firm.id, lead.id, { analysis }) ?? lead;
+  lead =
+    followUp === 'lawyer_callback'
+      ? await runHandoff(firm, lead, 'lawyer_callback_requested')
+      : (await runOutreach(firm, lead, analysis, followUp)).lead;
 
   res.status(201).json({ session: clientSafe(lead) });
+}));
+
+intakeRouter.post('/public/:slug/intake/start', (req, res) => {
+  const { firm } = req;
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const { contact, error } = readContact(body);
+  if (!contact) return res.status(400).json({ error });
+  const channel: IntakeChannel = firm.isDemo && (body.channel === 'whatsapp' || body.channel === 'sms') ? body.channel : 'web';
+
+  const lead = createLead(firm.id, {
+    id: `${channel}_${randomUUID()}`,
+    ...contact,
+    channel,
+    source: channel === 'web' ? 'website chat' : `${channel} (demo)`,
+    consent: consentRecord(firm, body.consentAi === true),
+  });
+  const greeting = outreach(lead, 'outbound', greetingFor(channel, firm.profile.firmName, contact.fullName), 'chatAgent');
+  res.status(201).json({ session: clientSafe(record(firm.id, lead, greeting)) });
 });
 
-intakeRouter.post('/intake/:id/reply', async (req, res) => {
-  const lead = findLead(req.params.id);
-  if (!lead) return res.status(404).json({ error: 'Session not found' });
-  const content = String(req.body?.content ?? '').trim();
+// A session id is a random UUID held only by the client's browser. Real WhatsApp files are not reachable here.
+intakeRouter.param('id', (req, res, next, id: string) => {
+  const lead = findLead(req.firm.id, id);
+  if (!lead?.consent || lead.source === 'WhatsApp') return res.status(404).json({ error: 'Session not found' });
+  next();
+});
+
+intakeRouter.post('/public/:slug/intake/:id/reply', handle(async (req, res) => {
+  const content = field(req.body?.content, MAX_MESSAGE_CHARS);
   if (!content) return res.status(400).json({ error: 'Message content is required' });
-  if (lead.handoff) {
-    return res.status(409).json({ error: 'This intake is already with the legal team.' });
-  }
-
-  const inbound: OutreachMessage = {
-    id: `in_${randomUUID().slice(0, 8)}`,
-    channel: threadChannelOf(lead),
-    direction: 'inbound',
-    content,
-    timestamp: new Date().toISOString(),
-    author: 'client',
-  };
-  appendOutreach(lead.id, inbound);
-
-  const messages: ChatMessage[] = [...lead.messages, inboundAsChat(inbound)];
-
-  try {
-    const result = await runChatAgent({ messages, channel: threadChannelOf(lead) });
-
-    const reply: OutreachMessage = {
-      id: `out_${randomUUID().slice(0, 8)}`,
-      channel: threadChannelOf(lead),
-      direction: 'outbound',
-      content: result.response,
-      timestamp: new Date().toISOString(),
-      author: 'chatAgent',
-    };
-    appendOutreach(lead.id, reply);
-
-    let updated =
-      patchLead(lead.id, {
-        fullName: result.extracted.fullName || lead.fullName,
-        email: result.extracted.email || lead.email,
-        phone: result.extracted.phone || lead.phone,
-        coreIssue: result.extracted.coreIssue || lead.coreIssue,
-        opposingParty: result.extracted.opposingParty || lead.opposingParty,
-        matterType: result.extracted.matterType || lead.matterType,
-        urgency: result.extracted.urgency || lead.urgency,
-        completed: result.extracted.completed,
-      }) ?? lead;
-
-    mirrorToMessages(
-      updated,
-      inbound,
-      { id: reply.id, role: 'model', content: reply.content, timestamp: reply.timestamp },
-    );
-
-    if (result.extracted.completed) {
-      updated = await runHandoff(updated, 'intake_complete');
-    } else {
-      updated = findLead(updated.id) ?? updated;
-    }
-
-    res.json({ session: clientSafe(updated), mode: result.mode });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'The intake assistant did not respond.';
-    res.status(502).json({ error: message });
-  }
-});
-
-intakeRouter.get('/intake/:id', (req, res) => {
-  const lead = findLead(req.params.id);
+  const lead = await inOrder(`lead:${req.params.id}`, async () =>
+    findLead(req.firm.id, req.params.id)?.handoff ? null : handleClientMessage(req.firm, req.params.id, content),
+  );
+  if (lead === null) return res.status(409).json({ error: 'This enquiry is already with the legal team.' });
   if (!lead) return res.status(404).json({ error: 'Session not found' });
   res.json({ session: clientSafe(lead) });
+}));
+
+intakeRouter.post('/public/:slug/intake/:id/withdraw-ai', (req, res) => {
+  const lead = findLead(req.firm.id, req.params.id)!;
+  const consent = { ...lead.consent!, ai: false, aiWithdrawnAt: new Date().toISOString() };
+  res.json({ session: clientSafe(patchLead(req.firm.id, lead.id, { consent }) ?? lead) });
 });
 
-/* Convenience for the demo site: recent client sessions, newest first. */
-intakeRouter.get('/intake', (_req, res) => {
-  res.json({ sessions: [] });
+intakeRouter.get('/public/:slug/intake/:id', (req, res) => {
+  res.json({ session: clientSafe(findLead(req.firm.id, req.params.id)!) });
 });

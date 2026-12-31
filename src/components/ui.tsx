@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { InputHTMLAttributes, ReactNode } from 'react';
 import type { KbDocStatus, LeadStatus } from '../types';
 
 export type Tone = 'brass' | 'ok' | 'warn' | 'danger' | 'info' | 'neutral';
@@ -226,4 +226,33 @@ export function conflictTone(status: 'clear' | 'potential' | 'flagged'): Tone {
   if (status === 'clear') return 'ok';
   if (status === 'potential') return 'warn';
   return 'danger';
+}
+
+export const buttonClass =
+  'rounded-full bg-brass px-5 py-2.5 text-[13px] font-medium text-paper transition hover:bg-brass-bright disabled:opacity-50';
+
+export function Field({ label, ...input }: { label: string } & InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <label className="block text-[12.5px] text-muted">
+      {label}
+      <input
+        {...input}
+        className="mt-1.5 w-full rounded-md border border-line bg-paper px-3.5 py-2.5 text-[14px] text-ink outline-none transition focus:border-brass/60 focus:ring-2 focus:ring-brass/15"
+      />
+    </label>
+  );
+}
+
+const NOTICE: Record<'ok' | 'danger' | 'info', string> = {
+  ok: 'border-ok/30 bg-ok-wash text-ok',
+  danger: 'border-danger/30 bg-danger-wash text-danger',
+  info: 'border-info/30 bg-info-wash text-info',
+};
+
+export function Notice({ tone, children, className = '' }: { tone: keyof typeof NOTICE; children: ReactNode; className?: string }) {
+  return (
+    <div role={tone === 'danger' ? 'alert' : 'status'} className={`rounded-lg border p-3 text-[12.5px] leading-relaxed ${NOTICE[tone]} ${className}`}>
+      {children}
+    </div>
+  );
 }

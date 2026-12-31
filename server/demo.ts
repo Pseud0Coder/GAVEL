@@ -1,111 +1,68 @@
-import fs from 'fs';
-import type { NextFunction, Request, Response } from 'express';
-import { deleteLead, listLeads } from './leads';
-import { listDocuments, deleteDocument } from './kb/index';
+import { randomBytes } from 'crypto';
+import { createUser, type User } from './auth';
+import { one, run } from './db';
+import { createFirm, firmBySlug, type Firm } from './firms';
+import { deleteDocument, listDocuments } from './kb/index';
+import { deleteLead, demoLeads, listLeads, saveLead } from './leads';
 
 /**
- * Public-demo guardrails. Enabled with DEMO_MODE=true.
- * - per-IP rate limit on the LLM endpoints (protects the OpenRouter key)
- * - periodic reset of visitor data, so customers never read each other's matters
- * - a cap on how many documents a visitor can index (protects the LlamaParse credits)
+ * With DEMO_MODE=true a made-up firm called "demo" exists beside the real ones.
+ * Anyone may open its desk, so its visitor data is cleared on a timer and its
+ * account can change no settings.
  */
+export const DEMO_SLUG = 'demo';
 
-export function demoEnabled(): boolean {
-  return process.env.DEMO_MODE === 'true';
+export const demoEnabled = () => process.env.DEMO_MODE === 'true';
+
+const positive = (raw: string | undefined, fallback: number) => {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
+export const demoResetHours = () => positive(process.env.DEMO_RESET_HOURS, 6);
+export const demoKbLimit = () => positive(process.env.DEMO_KB_LIMIT, 5);
+
+export const demoUser = () =>
+  one<User>('SELECT u.* FROM users u JOIN firms f ON f.id = u.firm_id WHERE f.is_demo = 1 LIMIT 1');
+
+export async function setUpDemo(): Promise<void> {
+  if (!demoEnabled() || firmBySlug(DEMO_SLUG)) return;
+  const firm = createFirm(
+    {
+      firmName: 'Kapoor & Co. Advocates',
+      practiceAreas: ['Labour & Employment', 'Debt Settlement & IBC', 'Property Disputes', 'Family Law / Divorce', 'Personal Injury'],
+      location: 'New Delhi, India (Pan-India jurisdiction)',
+      emergencyPhone: '+91 98765 43210',
+      feeStructure: 'Free initial 15-minute consultation. Retainers start at ₹15,000 for standard litigation.',
+    },
+    { slug: DEMO_SLUG, isDemo: true },
+  );
+  for (const lead of demoLeads()) saveLead(firm.id, lead);
+  // Nobody knows this password; the demo is opened with its own button instead.
+  await createUser({ firmId: firm.id, email: 'visitor@demo.invalid', name: 'Demo visitor', role: 'member', password: randomBytes(32).toString('hex') });
 }
 
-export function demoResetHours(): number {
-  const raw = Number(process.env.DEMO_RESET_HOURS);
-  return Number.isFinite(raw) && raw > 0 ? raw : 6;
-}
-
-export function demoKbLimit(): number {
-  const raw = Number(process.env.DEMO_KB_LIMIT);
-  return Number.isFinite(raw) && raw > 0 ? raw : 5;
-}
-
-const WINDOW_MS = 10 * 60_000;
-
-function windowLimit(): number {
-  const raw = Number(process.env.RATE_LIMIT_PER_10MIN);
-  return Number.isFinite(raw) && raw > 0 ? raw : 60;
-}
-
-const hits = new Map<string, number[]>();
-
-function clientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length) return forwarded.split(',')[0].trim();
-  return req.ip ?? 'unknown';
-}
-
-export function rateLimit(req: Request, res: Response, next: NextFunction) {
-  if (!demoEnabled()) return next();
-  const now = Date.now();
-  const ip = clientIp(req);
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
-  const limit = windowLimit();
-
-  if (recent.length >= limit) {
-    const retryMinutes = Math.ceil((WINDOW_MS - (now - recent[0])) / 60_000);
-    return res.status(429).json({
-      error: `This demo allows ${limit} AI requests every ten minutes. Please try again in about ${retryMinutes} minute${retryMinutes === 1 ? '' : 's'}.`,
-    });
-  }
-
-  recent.push(now);
-  hits.set(ip, recent);
-
-  // Keep the map from growing without bound.
-  if (hits.size > 5000) {
-    for (const [key, times] of hits) {
-      if (!times.some((t) => now - t < WINDOW_MS)) hits.delete(key);
-    }
-  }
-  return next();
-}
-
-/** Deletes visitor-created matters older than the reset window. Seeded demo matters are kept. */
-export function resetVisitorData(): number {
+/** Deletes visitor-created matters past the reset window and documents past the cap. Seeded matters stay. */
+export function cleanDemo(firm: Firm): void {
   const cutoff = Date.now() - demoResetHours() * 3_600_000;
-  let removed = 0;
-  for (const lead of listLeads()) {
-    if (lead.id.startsWith('lead_demo')) continue;
-    if (new Date(lead.timestamp).getTime() < cutoff) {
-      if (deleteLead(lead.id)) removed += 1;
-    }
+  for (const lead of listLeads(firm.id)) {
+    if (!lead.id.startsWith('lead_demo') && new Date(lead.timestamp).getTime() < cutoff) deleteLead(firm.id, lead.id);
   }
-  return removed;
+  for (const doc of listDocuments(firm.id)) {
+    if (new Date(doc.uploadedAt).getTime() < cutoff) deleteDocument(firm.id, doc.id);
+  }
+  for (const doc of listDocuments(firm.id).slice(demoKbLimit())) deleteDocument(firm.id, doc.id);
 }
 
-export function trimKnowledgeBase(): number {
-  if (!demoEnabled()) return 0;
-  const docs = listDocuments();
-  const limit = demoKbLimit();
-  if (docs.length <= limit) return 0;
-  let removed = 0;
-  for (const doc of docs.slice(limit)) {
-    if (deleteDocument(doc.id)) removed += 1;
+export function startDemoMaintenance(): void {
+  if (!demoEnabled()) {
+    // A demo desk opened earlier must not stay open once the demo is switched off.
+    run('DELETE FROM sessions WHERE user_id IN (SELECT u.id FROM users u JOIN firms f ON f.id = u.firm_id WHERE f.is_demo = 1)');
+    return;
   }
-  return removed;
-}
-
-export function startDemoMaintenance() {
-  if (!demoEnabled()) return;
-  const run = () => {
-    const matters = resetVisitorData();
-    const docs = trimKnowledgeBase();
-    if (matters || docs) {
-      console.log(`[demo] reset ${matters} matter(s), trimmed ${docs} document(s)`);
-    }
+  const clean = () => {
+    const firm = firmBySlug(DEMO_SLUG);
+    if (firm) cleanDemo(firm);
   };
-  run();
-  setInterval(run, 20 * 60_000).unref();
-  console.log(`[demo] shared workspace: visitor data resets after ${demoResetHours()}h, AI limit ${windowLimit()} requests / 10 min`);
-}
-
-export function ensureDemoFiles(landingFile: string, demoDir: string, demoFile: string) {
-  if (!fs.existsSync(landingFile) || !fs.existsSync(demoDir) || !fs.existsSync(demoFile)) {
-    console.warn('[server] landing/ or demo-agency/ is missing; the demo surfaces will not be served');
-  }
+  clean();
+  setInterval(clean, 20 * 60_000).unref();
 }
